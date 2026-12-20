@@ -158,13 +158,25 @@ router.get('/my-location', async (req, res) => {
 });
 
 /**
- * 2b. Search Targeting (Interests and Locations, with region/country priority)
+ * 2b. Search Targeting (Interests, Demographics, Job Titles, Behaviors, and Locations)
  */
 router.get('/targeting/search', async (req, res) => {
   try {
-    const { type = 'adinterest', q, country_code = '', region = '' } = req.query;
+    const { type = 'adinterest', q, country_code = '', region = '', adAccountId = '' } = req.query;
     if (!q) return res.json({ data: [] });
-    const results = await metaAdsService.searchTargeting(type, q, { country_code, region });
+    const results = await metaAdsService.searchTargeting(type, q, { country_code, region, adAccountId });
+    res.json({ data: results });
+  } catch (err) {
+    res.status(500).json({ error: err.response?.data?.error?.message || err.message });
+  }
+});
+
+/**
+ * 2c. Browse Meta Detailed Targeting Tree (Demographics, Interests, Behaviors)
+ */
+router.get('/targeting/browse', async (req, res) => {
+  try {
+    const results = await metaAdsService.browseTargeting(req.query.adAccountId || '');
     res.json({ data: results });
   } catch (err) {
     res.status(500).json({ error: err.response?.data?.error?.message || err.message });

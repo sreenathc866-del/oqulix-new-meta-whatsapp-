@@ -2564,6 +2564,10 @@ function openNewCampaignModal() {
     populateWhatsAppNumbers();
 }
 
+function isWholeAreaLocation(loc) {
+    return Boolean(loc && (loc.type === 'region' || loc.type === 'country'));
+}
+
 function renderLocationChips() {
     const container = document.getElementById('selected-locations-container');
     if (!container) return;
@@ -2571,10 +2575,14 @@ function renderLocationChips() {
 
     selectedLocations.forEach((loc, idx) => {
         const chip = document.createElement('div');
+        const isRegion = loc.type === 'region';
+        const isCountry = loc.type === 'country';
+        const icon = isCountry ? '🌍' : (isRegion ? '🗺️' : '📍');
+        const subBadge = isCountry ? 'Entire Country' : (isRegion ? 'Entire State' : `+${loc.radiusKm} km`);
         chip.style.cssText = 'display: inline-flex; align-items: center; gap: 8px; background: #2563eb; color: white; padding: 6px 12px; border-radius: 20px; font-size: 0.85rem; font-weight: 600; cursor: pointer;';
         chip.innerHTML = `
-            <span onclick="focusLocationOnMap(${idx})">📍 ${loc.name}</span>
-            <span style="font-size: 0.75rem; background: rgba(255,255,255,0.25); color: white; border-radius: 10px; padding: 2px 8px;">+${loc.radiusKm} km</span>
+            <span onclick="focusLocationOnMap(${idx})">${icon} ${escapeHtmlSafe(loc.name)}</span>
+            <span style="font-size: 0.75rem; background: rgba(255,255,255,0.25); color: white; border-radius: 10px; padding: 2px 8px;">${subBadge}</span>
             <button type="button" onclick="removeLocationChip(${idx})" style="background: none; border: none; color: white; cursor: pointer; font-size: 1rem; line-height: 1; padding: 0 2px;">✖</button>
         `;
         container.appendChild(chip);
@@ -2586,24 +2594,46 @@ function renderLocationChips() {
     }
 }
 
-function focusLocationOnMap(idx) {
-    if (!selectedLocations[idx]) return;
-    selectedLocationData = selectedLocations[idx];
+function syncLocationMapUI() {
+    if (!selectedLocationData) return;
+    const isWhole = isWholeAreaLocation(selectedLocationData);
+    const radiusBar = document.getElementById('map-radius-bar');
+    const wholeBar = document.getElementById('map-whole-region-bar');
+    if (radiusBar) radiusBar.style.display = isWhole ? 'none' : 'flex';
+    if (wholeBar) {
+        wholeBar.style.display = isWhole ? 'block' : 'none';
+        wholeBar.innerText = selectedLocationData.type === 'country'
+            ? `🌍 Targeting Entire Country (${selectedLocationData.name}) — no radius limit`
+            : `🗺️ Targeting Entire State (${selectedLocationData.name}) — no radius limit`;
+    }
+
     const slider = document.getElementById('camp-radius-slider');
     const display = document.getElementById('radius-val-display');
     if (slider) slider.value = selectedLocationData.radiusKm;
     if (display) display.innerText = selectedLocationData.radiusKm;
+
+    const zoom = selectedLocationData.type === 'country' ? 4 : (selectedLocationData.type === 'region' ? 6 : 10);
+    const popupSub = selectedLocationData.type === 'country'
+        ? 'Targeting: Entire Country'
+        : (selectedLocationData.type === 'region' ? 'Targeting: Entire State' : `Target Radius: ${selectedLocationData.radiusKm} km`);
+
     if (audienceMap) {
-        audienceMap.setView([selectedLocationData.lat, selectedLocationData.lon], 10);
+        audienceMap.setView([selectedLocationData.lat, selectedLocationData.lon], zoom);
         if (audienceMarker) {
             audienceMarker.setLatLng([selectedLocationData.lat, selectedLocationData.lon]);
-            audienceMarker.setPopupContent(`<b>${selectedLocationData.name}</b><br>Target Radius: ${selectedLocationData.radiusKm} km`).openPopup();
+            audienceMarker.setPopupContent(`<b>${escapeHtmlSafe(selectedLocationData.name)}</b><br>${popupSub}`).openPopup();
         }
         if (audienceCircle) {
             audienceCircle.setLatLng([selectedLocationData.lat, selectedLocationData.lon]);
-            audienceCircle.setRadius(selectedLocationData.radiusKm * 1000);
+            audienceCircle.setRadius(isWhole ? 0 : selectedLocationData.radiusKm * 1000);
         }
     }
+}
+
+function focusLocationOnMap(idx) {
+    if (!selectedLocations[idx]) return;
+    selectedLocationData = selectedLocations[idx];
+    syncLocationMapUI();
 }
 
 function removeLocationChip(idx) {
@@ -2661,7 +2691,8 @@ function initAudienceMap() {
 
 function centerMapOnSelected() {
     if (!audienceMap || !selectedLocationData) return;
-    audienceMap.setView([selectedLocationData.lat, selectedLocationData.lon], 9);
+    const zoom = selectedLocationData.type === 'country' ? 4 : (selectedLocationData.type === 'region' ? 6 : 10);
+    audienceMap.setView([selectedLocationData.lat, selectedLocationData.lon], zoom);
 }
 
 function updateAudienceRadius(km) {
@@ -2767,17 +2798,21 @@ async function selectLocation(fullName, locObj) {
     document.getElementById('camp-location-search').value = '';
     
     const radius = parseInt(document.getElementById('camp-radius-slider')?.value || 40, 10);
+    const locType = String(locObj?.type || 'city').toLowerCase();
     const newLoc = {
         name: fullName,
+        type: locType,
+        key: locObj?.key || '',
+        country_code: locObj?.country_code || '',
         lat: Number.isFinite(Number(locObj?.latitude)) ? Number(locObj.latitude) : 10.0,
         lon: Number.isFinite(Number(locObj?.longitude)) ? Number(locObj.longitude) : 76.0,
         radiusKm: radius
     };
 
-    if (!selectedLocations.some(l => l.name === fullName)) {
+    if (!selectedLocations.some(l => (newLoc.key && l.key === newLoc.key) || l.name === fullName)) {
         selectedLocations.push(newLoc);
     }
-    selectedLocationData = selectedLocations.find(l => l.name === fullName) || newLoc;
+    selectedLocationData = selectedLocations.find(l => (newLoc.key && l.key === newLoc.key) || l.name === fullName) || newLoc;
 
     renderLocationChips();
     document.getElementById('no-location-msg').style.display = 'none';
@@ -2799,17 +2834,7 @@ async function selectLocation(fullName, locObj) {
     }
 
     initAudienceMap();
-    if (audienceMap) {
-        audienceMap.setView([selectedLocationData.lat, selectedLocationData.lon], 10);
-        if (audienceMarker) {
-            audienceMarker.setLatLng([selectedLocationData.lat, selectedLocationData.lon]);
-            audienceMarker.setPopupContent(`<b>${fullName}</b><br>Target Radius: ${selectedLocationData.radiusKm} km`).openPopup();
-        }
-        if (audienceCircle) {
-            audienceCircle.setLatLng([selectedLocationData.lat, selectedLocationData.lon]);
-            audienceCircle.setRadius(selectedLocationData.radiusKm * 1000);
-        }
-    }
+    syncLocationMapUI();
 }
 
 // Close dropdown on outside click
@@ -3362,20 +3387,45 @@ async function saveCampaignDraft() {
     };
 
     if (selectedLocations.length > 0) {
-        targeting.geo_locations = {
-            custom_locations: selectedLocations.map(loc => ({
+        const geo = {};
+        const regions = selectedLocations
+            .filter(loc => loc.type === 'region' && loc.key)
+            .map(loc => ({ key: String(loc.key) }));
+        const countries = selectedLocations
+            .filter(loc => loc.type === 'country' && loc.country_code)
+            .map(loc => String(loc.country_code).toUpperCase());
+        const customLocations = selectedLocations
+            .filter(loc => !(loc.type === 'region' && loc.key) && !(loc.type === 'country' && loc.country_code))
+            .map(loc => ({
                 latitude: loc.lat,
                 longitude: loc.lon,
                 radius: loc.radiusKm,
                 distance_unit: 'kilometer'
-            }))
-        };
+            }));
+
+        if (regions.length > 0) geo.regions = regions;
+        if (countries.length > 0) geo.countries = [...new Set(countries)];
+        if (customLocations.length > 0) geo.custom_locations = customLocations;
+
+        targeting.geo_locations = Object.keys(geo).length > 0 ? geo : { countries: ['IN'] };
     } else {
         targeting.geo_locations = { countries: ['IN'] };
     }
 
     if (gender === 'MEN') targeting.genders = [1];
     else if (gender === 'WOMEN') targeting.genders = [2];
+
+    if (Array.isArray(selectedInterestsList) && selectedInterestsList.length > 0) {
+        const spec = {};
+        selectedInterestsList.forEach(item => {
+            const rawType = String(item.type || 'interests').toLowerCase();
+            const fieldKey = (rawType === 'adinterest' || rawType === 'interest') ? 'interests'
+                : (rawType === 'behavior' ? 'behaviors' : rawType);
+            if (!spec[fieldKey]) spec[fieldKey] = [];
+            spec[fieldKey].push({ id: String(item.id), name: item.name });
+        });
+        targeting.flexible_spec = [spec];
+    }
 
     // Meta Schedule & Duration settings
     const startDateVal = document.getElementById('camp-start-date')?.value;
@@ -4369,6 +4419,17 @@ window.deleteAiProfile = deleteAiProfile;
 let selectedInterestsList = [];
 let interestSearchTimer = null;
 
+function formatTargetingTypeLabel(rawType) {
+    const t = String(rawType || 'interests').toLowerCase();
+    if (t === 'work_positions') return 'JOB TITLE';
+    if (t === 'industries') return 'INDUSTRY';
+    if (t === 'work_employers') return 'EMPLOYER';
+    if (t === 'education_majors' || t === 'education_schools' || t === 'education_statuses') return 'EDUCATION';
+    if (t === 'behaviors') return 'BEHAVIOUR';
+    if (t === 'life_events' || t === 'family_statuses' || t === 'relationship_statuses') return 'DEMOGRAPHICS';
+    return 'INTEREST';
+}
+
 function renderSelectedInterests() {
     const chipsEl = document.getElementById('selected-interests-chips');
     const hiddenEl = document.getElementById('camp-interests');
@@ -4378,16 +4439,27 @@ function renderSelectedInterests() {
     if (!chipsEl) return;
     chipsEl.innerHTML = '';
     selectedInterestsList.forEach(item => {
-        const chip = document.createElement('span');
-        chip.style.cssText = 'display:inline-flex;align-items:center;gap:6px;background:#eff6ff;color:#1d4ed8;border:1px solid #bfdbfe;padding:4px 10px;border-radius:16px;font-size:0.78rem;font-weight:600;';
-        chip.innerHTML = `${item.name} <button type="button" onclick="removeSelectedInterest('${String(item.id).replace(/'/g, "\\'")}')" style="background:none;border:none;color:#1d4ed8;cursor:pointer;font-weight:700;font-size:0.9rem;padding:0;line-height:1;">×</button>`;
+        const chip = document.createElement('div');
+        const pathLabel = Array.isArray(item.path) && item.path.length > 0 ? item.path.join(' > ') : '';
+        chip.style.cssText = 'display:inline-flex;flex-direction:column;gap:1px;background:#eff6ff;color:#1d4ed8;border:1px solid #bfdbfe;padding:5px 10px;border-radius:10px;font-size:0.78rem;font-weight:600;max-width:100%;';
+        chip.innerHTML = `
+            ${pathLabel ? `<span style="font-size:0.65rem;color:#2563eb;font-weight:500;">${escapeHtmlSafe(pathLabel)}</span>` : ''}
+            <span style="display:inline-flex;align-items:center;gap:6px;">
+                <span>${escapeHtmlSafe(item.name)}</span>
+                <button type="button" onclick="removeSelectedInterest('${String(item.id).replace(/'/g, "\\'")}')" style="background:none;border:none;color:#1d4ed8;cursor:pointer;font-weight:700;font-size:0.9rem;padding:0;line-height:1;">×</button>
+            </span>
+        `;
         chipsEl.appendChild(chip);
     });
 }
 
-function addSelectedInterest(id, name) {
+function addSelectedInterest(id, name, type = 'interests', pathEncoded = '') {
+    let path = [];
+    if (pathEncoded) {
+        try { path = JSON.parse(decodeURIComponent(pathEncoded)); } catch (_) {}
+    }
     if (!selectedInterestsList.some(i => String(i.id) === String(id))) {
-        selectedInterestsList.push({ id, name });
+        selectedInterestsList.push({ id, name, type, path });
         renderSelectedInterests();
     }
     const input = document.getElementById('camp-interest-search');
@@ -4399,6 +4471,55 @@ function addSelectedInterest(id, name) {
 function removeSelectedInterest(id) {
     selectedInterestsList = selectedInterestsList.filter(i => String(i.id) !== String(id));
     renderSelectedInterests();
+}
+
+function renderDetailedTargetingDropdown(items, emptyMsg) {
+    const dropdown = document.getElementById('interest-suggestions-dropdown');
+    if (!dropdown) return;
+    if (!Array.isArray(items) || items.length === 0) {
+        dropdown.innerHTML = `<div style="padding:10px 12px;font-size:0.8rem;color:var(--text-secondary);">${emptyMsg || 'No targeting options found.'}</div>`;
+        dropdown.style.display = 'block';
+        return;
+    }
+    dropdown.innerHTML = items.slice(0, 25).map(item => {
+        const safeId = String(item.id).replace(/'/g, "\\'");
+        const safeName = String(item.name || '').replace(/'/g, "\\'");
+        const safeType = String(item.type || 'interests').replace(/'/g, "\\'");
+        const pathArr = Array.isArray(item.path) ? item.path : [];
+        const pathEnc = encodeURIComponent(JSON.stringify(pathArr));
+        const pathStr = pathArr.length > 0 ? pathArr.join(' > ') : '';
+        const typeBadge = formatTargetingTypeLabel(item.type);
+        const sizeText = item.audience_size_upper_bound
+            ? `~${Number(item.audience_size_upper_bound).toLocaleString()}`
+            : (item.audience_size ? `~${Number(item.audience_size).toLocaleString()}` : '');
+        return `<div onclick="addSelectedInterest('${safeId}', '${safeName}', '${safeType}', '${pathEnc}')" style="padding:8px 12px;cursor:pointer;border-bottom:1px solid var(--border-color);display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:0.84rem;" onmouseover="this.style.background='var(--bg-primary)'" onmouseout="this.style.background='transparent'">
+            <div style="min-width:0;">
+                ${pathStr ? `<div style="font-size:0.68rem;color:#2563eb;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtmlSafe(pathStr)}</div>` : ''}
+                <div style="font-weight:700;color:var(--text-primary);">${escapeHtmlSafe(item.name)}</div>
+            </div>
+            <div style="display:flex;flex-direction:column;align-items:flex-end;gap:2px;flex-shrink:0;">
+                <span style="font-size:0.65rem;font-weight:800;padding:1px 6px;border-radius:4px;background:rgba(37,99,235,0.12);color:#2563eb;">${typeBadge}</span>
+                ${sizeText ? `<span style="font-size:0.68rem;color:var(--text-secondary);">${sizeText}</span>` : ''}
+            </div>
+        </div>`;
+    }).join('');
+    dropdown.style.display = 'block';
+}
+
+async function browseMetaTargeting() {
+    const dropdown = document.getElementById('interest-suggestions-dropdown');
+    if (dropdown) {
+        dropdown.innerHTML = `<div style="padding:10px 12px;font-size:0.8rem;color:var(--text-secondary);">Loading Meta Demographics, Interests &amp; Behaviours...</div>`;
+        dropdown.style.display = 'block';
+    }
+    try {
+        const accId = (connectedAdAccounts && connectedAdAccounts[0]?.id) ? connectedAdAccounts[0].id : '';
+        const res = await fetch(`/api/ads/targeting/browse?adAccountId=${encodeURIComponent(accId)}`);
+        const data = await res.json();
+        renderDetailedTargetingDropdown(data.data || [], 'No browsable targeting categories returned by Meta.');
+    } catch (err) {
+        if (dropdown) dropdown.innerHTML = `<div style="padding:10px 12px;font-size:0.8rem;color:#ef4444;">Failed to load Meta targeting categories.</div>`;
+    }
 }
 
 (function initInterestAutocomplete() {
@@ -4416,24 +4537,10 @@ function removeSelectedInterest(id) {
             }
             interestSearchTimer = setTimeout(async () => {
                 try {
-                    const res = await fetch(`/api/ads/targeting/search?type=adinterest&q=${encodeURIComponent(q)}`);
+                    const accId = (connectedAdAccounts && connectedAdAccounts[0]?.id) ? connectedAdAccounts[0].id : '';
+                    const res = await fetch(`/api/ads/targeting/search?type=detailed&q=${encodeURIComponent(q)}&adAccountId=${encodeURIComponent(accId)}`);
                     const data = await res.json();
-                    const items = data.data || [];
-                    if (items.length === 0) {
-                        dropdown.innerHTML = `<div style="padding:10px 12px;font-size:0.8rem;color:var(--text-secondary);">No Meta interests found for "${q}"</div>`;
-                        dropdown.style.display = 'block';
-                        return;
-                    }
-                    dropdown.innerHTML = items.slice(0, 10).map(item => {
-                        const safeId = String(item.id).replace(/'/g, "\\'");
-                        const safeName = String(item.name).replace(/'/g, "\\'");
-                        const sizeText = item.audience_size_upper_bound ? `Size: ~${Number(item.audience_size_upper_bound).toLocaleString()}` : '';
-                        return `<div onclick="addSelectedInterest('${safeId}', '${safeName}')" style="padding:8px 12px;cursor:pointer;border-bottom:1px solid var(--border-color);display:flex;justify-content:space-between;align-items:center;font-size:0.84rem;" onmouseover="this.style.background='var(--bg-primary)'" onmouseout="this.style.background='transparent'">
-                            <span style="font-weight:600;">${item.name}</span>
-                            <span style="font-size:0.72rem;color:var(--text-secondary);">${sizeText}</span>
-                        </div>`;
-                    }).join('');
-                    dropdown.style.display = 'block';
+                    renderDetailedTargetingDropdown(data.data || [], `No demographics, interests or behaviours found for "${escapeHtmlSafe(q)}"`);
                 } catch (err) {
                     dropdown.style.display = 'none';
                 }
@@ -4441,7 +4548,7 @@ function removeSelectedInterest(id) {
         });
 
         document.addEventListener('click', (e) => {
-            if (!e.target.closest('#camp-interest-search') && !e.target.closest('#interest-suggestions-dropdown')) {
+            if (!e.target.closest('#camp-interest-search') && !e.target.closest('#camp-targeting-browse-btn') && !e.target.closest('#interest-suggestions-dropdown')) {
                 dropdown.style.display = 'none';
             }
         });
@@ -4457,6 +4564,7 @@ window.focusLocationOnMap = focusLocationOnMap;
 window.removeLocationChip = removeLocationChip;
 window.addSelectedInterest = addSelectedInterest;
 window.removeSelectedInterest = removeSelectedInterest;
+window.browseMetaTargeting = browseMetaTargeting;
 async function setLeadCallStatus(status) {
     const dropdown = document.getElementById('chat-menu-dropdown');
     if (dropdown) dropdown.style.display = 'none';

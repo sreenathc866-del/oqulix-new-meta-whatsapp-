@@ -200,6 +200,34 @@ async function searchTargeting(type = 'adinterest', query, options = {}) {
     return combined;
   }
 
+  if (type === 'detailed' || type === 'all') {
+    const cleanAccountId = normalizeAdAccountId(options.adAccountId || getConfiguredAdAccountId());
+    const [tsRes, intRes] = await Promise.all([
+      cleanAccountId
+        ? axios.get(`${graphBaseUrl}/${cleanAccountId}/targetingsearch`, {
+            params: { q: query, access_token: token }
+          }).catch(() => ({ data: { data: [] } }))
+        : Promise.resolve({ data: { data: [] } }),
+      axios.get(`${graphBaseUrl}/search`, {
+        params: { type: 'adinterest', q: query, limit: 15, access_token: token }
+      }).catch(() => ({ data: { data: [] } }))
+    ]);
+
+    const seen = new Set();
+    const combined = [];
+    for (const item of [...(tsRes.data?.data || []), ...(intRes.data?.data || [])]) {
+      const normType = String(item.type || 'interests').toLowerCase();
+      const dedupeKey = `${normType}:${item.id || item.name}`;
+      if (seen.has(dedupeKey)) continue;
+      seen.add(dedupeKey);
+      combined.push({
+        ...item,
+        type: normType
+      });
+    }
+    return combined;
+  }
+
   const response = await axios.get(`${graphBaseUrl}/search`, {
     params: {
       type,
@@ -209,6 +237,21 @@ async function searchTargeting(type = 'adinterest', query, options = {}) {
     }
   });
 
+  return response.data?.data || [];
+}
+
+/**
+ * Browse Meta's full Detailed Targeting tree (Demographics, Interests, Behaviors).
+ */
+async function browseTargeting(adAccountId) {
+  const token = getMetaAccessToken();
+  if (!token) throw new Error('META_ADS_ACCESS_TOKEN missing in .env');
+  const cleanAccountId = normalizeAdAccountId(adAccountId || getConfiguredAdAccountId());
+  if (!cleanAccountId) throw new Error('META_AD_ACCOUNT_ID missing in .env');
+
+  const response = await axios.get(`${getGraphBaseUrl()}/${cleanAccountId}/targetingbrowse`, {
+    params: { access_token: token }
+  });
   return response.data?.data || [];
 }
 
@@ -797,6 +840,7 @@ module.exports = {
   getAdAccounts,
   getPagesAndInstagramAccounts,
   searchTargeting,
+  browseTargeting,
   extractCreativeDetails,
   getCampaignDetails,
   uploadAdImage,

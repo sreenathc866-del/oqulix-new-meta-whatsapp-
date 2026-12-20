@@ -1072,7 +1072,7 @@
                             <!-- Selected Locations Badges -->
                             <div id="selected-locations-container" style="display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px;"></div>
                             <div id="no-location-msg" style="font-size: 0.8rem; color: var(--text-secondary); padding: 4px 0;">
-                                ℹ️ No specific location pinned yet (defaults to all India). Type in the search box above to pin any town, city, or district.
+                                ℹ️ No specific location selected yet (defaults to all India). Search for any state, city, town, or country above.
                             </div>
 
                             <!-- Interactive Leaflet Map for Location & Radius Control -->
@@ -1084,8 +1084,8 @@
                                     </div>
                                 </div>
 
-                                <!-- Radius Range Slider -->
-                                <div style="padding: 10px 14px; background: var(--bg-surface); border-top: 1px solid var(--border-color); display: flex; align-items: center; gap: 14px;">
+                                <!-- Radius Range Slider (shown for cities/pins) -->
+                                <div id="map-radius-bar" style="padding: 10px 14px; background: var(--bg-surface); border-top: 1px solid var(--border-color); display: flex; align-items: center; gap: 14px;">
                                     <div style="font-size: 0.85rem; font-weight: 700; color: var(--text-primary); min-width: 60px;">
                                         <span id="radius-val-display">40</span> km
                                     </div>
@@ -1094,17 +1094,25 @@
                                            oninput="updateAudienceRadius(this.value)">
                                     <span style="font-size: 0.75rem; color: var(--text-secondary);">Radius: 5km - 80km</span>
                                 </div>
+
+                                <!-- Whole State / Country Banner (shown when targeting an entire state or country) -->
+                                <div id="map-whole-region-bar" style="display: none; padding: 10px 14px; background: rgba(37, 99, 235, 0.08); border-top: 1px solid var(--border-color); font-size: 0.82rem; font-weight: 700; color: #1d4ed8;">
+                                    🗺️ Targeting Entire State / Country — no radius limit
+                                </div>
                             </div>
                             <input type="hidden" id="camp-locations" value="India">
                         </div>
 
-                        <!-- Interest Targeting -->
+                        <!-- Detailed Targeting (Demographics, Interests & Behaviours) -->
                         <div style="position: relative;">
-                            <label style="display: block; font-size: 0.8rem; font-weight: 600; margin-bottom: 4px;">Detailed Targeting (Interests & Demographics)</label>
+                            <label style="display: block; font-size: 0.8rem; font-weight: 600; margin-bottom: 4px;">Detailed Targeting (Demographics, Interests &amp; Behaviours)</label>
                             <div id="selected-interests-chips" style="display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px;"></div>
-                            <input type="text" id="camp-interest-search" placeholder="Search Meta interests..." autocomplete="off" style="width: 100%; padding: 8px 12px; border: 1px solid var(--border-color); border-radius: 6px; background: var(--bg-surface); color: var(--text-primary);">
+                            <div style="display: flex; gap: 6px; align-items: center;">
+                                <input type="text" id="camp-interest-search" placeholder="Add demographics, interests or behaviours..." autocomplete="off" style="flex: 1; padding: 8px 12px; border: 1px solid var(--border-color); border-radius: 6px; background: var(--bg-surface); color: var(--text-primary); min-width: 0;">
+                                <button type="button" id="camp-targeting-browse-btn" onclick="browseMetaTargeting()" style="padding: 8px 12px; border: 1px solid var(--border-color); border-radius: 6px; background: var(--bg-surface); color: var(--text-primary); font-size: 0.8rem; font-weight: 700; cursor: pointer; white-space: nowrap;">Browse</button>
+                            </div>
                             <input type="hidden" id="camp-interests" value="">
-                            <div id="interest-suggestions-dropdown" style="display: none; position: absolute; left: 0; right: 0; top: 100%; z-index: 1000; background: var(--bg-surface); border: 1px solid var(--border-color); border-radius: 6px; box-shadow: 0 8px 20px rgba(0,0,0,0.15); max-height: 220px; overflow-y: auto; margin-top: 4px;"></div>
+                            <div id="interest-suggestions-dropdown" style="display: none; position: absolute; left: 0; right: 0; top: 100%; z-index: 1000; background: var(--bg-surface); border: 1px solid var(--border-color); border-radius: 6px; box-shadow: 0 8px 20px rgba(0,0,0,0.18); max-height: 260px; overflow-y: auto; margin-top: 4px;"></div>
                         </div>
                     </div>
                 </div>
@@ -2061,7 +2069,7 @@
         </div>
     </div>
 
-    <script src="app.js?v=64"></script>
+    <script src="app.js?v=66"></script>
     <script>
         if ('serviceWorker' in navigator) {
             window.addEventListener('load', () => {
