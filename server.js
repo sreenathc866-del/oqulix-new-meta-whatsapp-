@@ -5,6 +5,7 @@ const multer = require('multer');
 const fs = require('fs');
 const path = require('path');
 const http = require('http');
+const zlib = require('zlib');
 const WebSocket = require('ws');
 const { URL } = require('url');
 const { transcribeAudio } = require('./src/services/elevenlabs-stt');
@@ -259,12 +260,111 @@ app.get('/api/branding', (req, res) => {
   });
 });
 
+// Zero-dependency Gzip compression for text/JSON/JS/CSS responses (> 1 KB)
+const COMPRESSIBLE_CT_RE = /^(?:text\/|application\/(?:json|javascript|xml)|image\/svg\+xml)/i;
+app.use((req, res, next) => {
+  const acceptEncoding = String(req.headers['accept-encoding'] || '');
+  if (!acceptEncoding.includes('gzip') || req.method === 'HEAD') return next();
+
+  const origSend = res.send.bind(res);
+  res.send = function (body) {
+    if (res.headersSent || res.getHeader('Content-Encoding')) {
+      return origSend(body);
+    }
+    const contentType = String(res.getHeader('Content-Type') || '');
+    let buf = null;
+    if (Buffer.isBuffer(body)) {
+      buf = body;
+    } else if (typeof body === 'string') {
+      buf = Buffer.from(body);
+    }
+    if (!buf || buf.length < 1024 || (contentType && !COMPRESSIBLE_CT_RE.test(contentType))) {
+      return origSend(body);
+    }
+    if (!contentType) {
+      res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    }
+    zlib.gzip(buf, (err, compressed) => {
+      if (err || res.headersSent) return origSend(body);
+      res.setHeader('Content-Encoding', 'gzip');
+      res.setHeader('Vary', 'Accept-Encoding');
+      res.setHeader('Content-Length', compressed.length);
+      res.end(compressed);
+    });
+  };
+  next();
+});
+
+// Fast in-memory gzip cache for static text assets (.html, .js, .css, .svg)
+const staticGzipCache = new Map();
+const GZIP_STATIC_TYPES = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.svg': 'image/svg+xml'
+};
+const PUBLIC_DIR = path.resolve(__dirname, 'public');
+
+app.use((req, res, next) => {
+  if (req.method !== 'GET' && req.method !== 'HEAD') return next();
+  const acceptEncoding = String(req.headers['accept-encoding'] || '');
+  if (!acceptEncoding.includes('gzip')) return next();
+
+  const reqPath = req.path === '/' ? '/index.html' : (req.path.endsWith('/') ? `${req.path}index.html` : req.path);
+  const ext = path.extname(reqPath).toLowerCase();
+  const contentType = GZIP_STATIC_TYPES[ext];
+  if (!contentType) return next();
+
+  const fullPath = path.resolve(PUBLIC_DIR, `.${reqPath}`);
+  if (!fullPath.startsWith(PUBLIC_DIR + path.sep)) return next();
+
+  fs.stat(fullPath, (statErr, stat) => {
+    if (statErr || !stat.isFile()) return next();
+    const etag = `W/"${stat.size}-${Math.floor(stat.mtimeMs)}"`;
+    const isVersioned = (ext === '.js' || ext === '.css') && req.originalUrl.includes('?v=');
+    res.setHeader('Content-Type', contentType);
+    res.setHeader('ETag', etag);
+    res.setHeader('Vary', 'Accept-Encoding');
+    res.setHeader('Cache-Control', isVersioned ? 'public, max-age=86400' : 'no-cache');
+
+    if (req.headers['if-none-match'] === etag) {
+      return res.status(304).end();
+    }
+
+    const cached = staticGzipCache.get(fullPath);
+    if (cached && cached.mtimeMs === stat.mtimeMs) {
+      res.setHeader('Content-Encoding', 'gzip');
+      res.setHeader('Content-Length', cached.gz.length);
+      return req.method === 'HEAD' ? res.end() : res.end(cached.gz);
+    }
+
+    fs.readFile(fullPath, (readErr, raw) => {
+      if (readErr) return next();
+      zlib.gzip(raw, (gzErr, gz) => {
+        if (gzErr) return next();
+        staticGzipCache.set(fullPath, { mtimeMs: stat.mtimeMs, gz });
+        res.setHeader('Content-Encoding', 'gzip');
+        res.setHeader('Content-Length', gz.length);
+        return req.method === 'HEAD' ? res.end() : res.end(gz);
+      });
+    });
+  });
+});
+
 app.use(express.static('public', {
-    setHeaders: (res, path) => {
-        res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
-        res.setHeader('Pragma', 'no-cache');
-        res.setHeader('Expires', '0');
-        res.setHeader('Surrogate-Control', 'no-store');
+    etag: true,
+    lastModified: true,
+    setHeaders: (res, filePath) => {
+        const ext = path.extname(filePath).toLowerCase();
+        const reqUrl = String(res.req?.originalUrl || '');
+        if (['.png', '.jpg', '.jpeg', '.webp', '.gif', '.svg', '.ico', '.woff2', '.woff'].includes(ext)) {
+            res.setHeader('Cache-Control', 'public, max-age=86400, stale-while-revalidate=604800');
+        } else if (['.js', '.css'].includes(ext) && reqUrl.includes('?v=')) {
+            res.setHeader('Cache-Control', 'public, max-age=86400');
+        } else {
+            // Revalidate with ETag (instant 304 Not Modified when unchanged, fresh on deploy)
+            res.setHeader('Cache-Control', 'no-cache');
+        }
     }
 }));
 const upload = multer({ storage: multer.memoryStorage() });
@@ -819,6 +919,9 @@ app.post('/api/admin/leads', async (req, res) => {
       location,
       source,
       call_status,
+      crm_stage,
+      followup_at,
+      followup_done,
       notes,
       requirements
     } = req.body || {};
@@ -864,6 +967,11 @@ app.post('/api/admin/leads', async (req, res) => {
       ? String(source).toUpperCase()
       : 'MANUAL';
 
+    const validStages = ['NEW', 'CONTACTED', 'FOLLOW_UP', 'NEGOTIATION', 'CONVERTED', 'LOST'];
+    const normalizedStage = validStages.includes(String(crm_stage || '').toUpperCase())
+      ? String(crm_stage).toUpperCase()
+      : 'NEW';
+
     const nowIso = new Date().toISOString();
     const newLeadData = {
       customer_name: cleanName.slice(0, 120),
@@ -872,6 +980,9 @@ app.post('/api/admin/leads', async (req, res) => {
       lead_score: score,
       score_tier: tier,
       lead_status: tier,
+      crm_stage: normalizedStage,
+      followup_at: followup_at ? String(followup_at).trim().slice(0, 40) : null,
+      followup_done: Boolean(followup_done),
       business_type: String(business_type || '').trim().slice(0, 160),
       service_required: String(service_required || '').trim().slice(0, 160),
       budget: String(budget || '').trim().slice(0, 120),
@@ -918,6 +1029,9 @@ app.patch('/api/admin/leads/:id', async (req, res) => {
       location,
       source,
       call_status,
+      crm_stage,
+      followup_at,
+      followup_done,
       notes
     } = req.body || {};
     const updates = {};
@@ -952,6 +1066,19 @@ app.patch('/api/admin/leads/:id', async (req, res) => {
       updates.call_status = cs;
       updates.called = cs === 'CALLED';
       updates.called_at = cs === 'CALLED' ? new Date().toISOString() : null;
+    }
+    if (crm_stage !== undefined && ['NEW', 'CONTACTED', 'FOLLOW_UP', 'NEGOTIATION', 'CONVERTED', 'LOST'].includes(String(crm_stage).toUpperCase())) {
+      updates.crm_stage = String(crm_stage).toUpperCase();
+    }
+    if (followup_at !== undefined) {
+      const cleanFu = String(followup_at || '').trim();
+      updates.followup_at = cleanFu ? cleanFu.slice(0, 40) : null;
+      if (cleanFu && followup_done === undefined) {
+        updates.followup_done = false;
+      }
+    }
+    if (followup_done !== undefined) {
+      updates.followup_done = Boolean(followup_done);
     }
     if (notes !== undefined) updates.crm_notes = String(notes).trim().slice(0, 500);
 

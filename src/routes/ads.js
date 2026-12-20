@@ -12,6 +12,7 @@ const metaAdsService = require('../services/meta-ads');
 const { getWhatsAppConfig } = require('../services/whatsapp-handler');
 const envManager = require('../config/env-manager');
 const { sendSystemAlert } = require('../services/alert-notifier');
+const axios = require('axios');
 const { generateAdCreatives } = require('../ai/ad-gemini');
 
 // Helper to verify admin token/session if configured (extensible for Firebase auth headers)
@@ -26,6 +27,22 @@ function checkAuth(req, res, next) {
 }
 
 router.use(checkAuth);
+
+// Short-TTL in-memory caches so tab switches feel instant without hitting Meta Graph API every click
+const ADS_CACHE_TTL_MS = 20 * 1000;
+let accountsCache = { data: null, expiresAt: 0 };
+let campaignsCache = { data: null, expiresAt: 0 };
+
+function invalidateAdsCache() {
+  accountsCache.expiresAt = 0;
+  campaignsCache.expiresAt = 0;
+}
+
+envManager.onEnvChange((event) => {
+  if (event.hasAny(['META_ADS_ACCESS_TOKEN', 'META_AD_ACCOUNT_ID', 'WHATSAPP_ACCESS_TOKEN', 'WHATSAPP_PHONE_NUMBER_ID']) || event.fileExists === false) {
+    invalidateAdsCache();
+  }
+});
 
 /**
  * 1. Connected Accounts Discovery
@@ -45,16 +62,25 @@ router.get('/accounts', async (req, res) => {
     });
   }
 
+  const forceRefresh = req.query.refresh === '1';
+  if (!forceRefresh && accountsCache.data && Date.now() < accountsCache.expiresAt) {
+    return res.json({ ...accountsCache.data, whatsappConnected });
+  }
+
   try {
-    const adAccounts = await metaAdsService.getAdAccounts();
-    const pages = await metaAdsService.getPagesAndInstagramAccounts();
-    res.json({
+    const [adAccounts, pages] = await Promise.all([
+      metaAdsService.getAdAccounts(),
+      metaAdsService.getPagesAndInstagramAccounts()
+    ]);
+    const payload = {
       success: true,
       metaAdsConnected: adAccounts.length > 0 || pages.length > 0,
       adAccounts,
       pages,
       whatsappConnected
-    });
+    };
+    accountsCache = { data: payload, expiresAt: Date.now() + ADS_CACHE_TTL_MS };
+    res.json(payload);
   } catch (err) {
     const metaError = err.response?.data?.error?.message || err.message;
     console.error('Meta Accounts fetch error:', err.response?.data || err.message);
@@ -69,14 +95,76 @@ router.get('/accounts', async (req, res) => {
   }
 });
 
+// Lightweight IP geolocation cache (10 min TTL) for current-location-aware ad region search
+const geoIpCache = new Map();
+const GEO_CACHE_TTL_MS = 10 * 60 * 1000;
+
+function extractClientIp(req) {
+  const fwd = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim();
+  const raw = fwd || req.ip || req.socket?.remoteAddress || '';
+  return raw.replace(/^::ffff:/, '').trim();
+}
+
+function isPrivateIp(ip) {
+  if (!ip) return true;
+  return /^(127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[0-1])\.|::1$|localhost$)/i.test(ip);
+}
+
 /**
- * 2. Search Targeting (Interests and Locations)
+ * 2a. Detect user's current approximate location (IP geolocation + cf-ipcountry fallback)
+ */
+router.get('/my-location', async (req, res) => {
+  const cfCountry = String(req.headers['cf-ipcountry'] || '').trim().toUpperCase();
+  const ip = extractClientIp(req);
+  const cacheKey = isPrivateIp(ip) ? '__self__' : ip;
+
+  const cached = geoIpCache.get(cacheKey);
+  if (cached && Date.now() < cached.expiresAt) {
+    return res.json(cached.payload);
+  }
+
+  try {
+    const endpoint = isPrivateIp(ip) ? 'https://ipwho.is/' : `https://ipwho.is/${encodeURIComponent(ip)}`;
+    const geoRes = await axios.get(endpoint, { timeout: 3500 });
+    const g = geoRes.data || {};
+    if (g.success !== false && (g.country_code || g.region || g.city)) {
+      const payload = {
+        success: true,
+        country_code: String(g.country_code || cfCountry || '').toUpperCase(),
+        country: g.country || '',
+        region: g.region || '',
+        city: g.city || '',
+        latitude: Number.isFinite(Number(g.latitude)) ? Number(g.latitude) : null,
+        longitude: Number.isFinite(Number(g.longitude)) ? Number(g.longitude) : null
+      };
+      geoIpCache.set(cacheKey, { payload, expiresAt: Date.now() + GEO_CACHE_TTL_MS });
+      return res.json(payload);
+    }
+  } catch (err) {
+    console.warn('[Ads Geo] ipwho.is lookup warning:', err.message);
+  }
+
+  const fallback = {
+    success: true,
+    country_code: cfCountry && cfCountry !== 'XX' ? cfCountry : '',
+    country: '',
+    region: '',
+    city: '',
+    latitude: null,
+    longitude: null
+  };
+  geoIpCache.set(cacheKey, { payload: fallback, expiresAt: Date.now() + 60 * 1000 });
+  return res.json(fallback);
+});
+
+/**
+ * 2b. Search Targeting (Interests and Locations, with region/country priority)
  */
 router.get('/targeting/search', async (req, res) => {
   try {
-    const { type = 'adinterest', q } = req.query;
+    const { type = 'adinterest', q, country_code = '', region = '' } = req.query;
     if (!q) return res.json({ data: [] });
-    const results = await metaAdsService.searchTargeting(type, q);
+    const results = await metaAdsService.searchTargeting(type, q, { country_code, region });
     res.json({ data: results });
   } catch (err) {
     res.status(500).json({ error: err.response?.data?.error?.message || err.message });
@@ -171,47 +259,63 @@ router.post('/upload-image', upload.single('image'), async (req, res) => {
  */
 router.get('/campaigns', async (req, res) => {
   try {
-    let storedCampaigns = [];
-    try {
-      const snapshot = await db.collection('ad_campaigns').get();
-      storedCampaigns = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
-      storedCampaigns.sort((a, b) => new Date(b.created_at || 0) - new Date(a.created_at || 0));
-    } catch (dbErr) {
-      console.warn('[Ads] Note: Could not fetch campaigns from DB:', dbErr.message);
+    const forceRefresh = req.query.refresh === '1';
+    if (!forceRefresh && campaignsCache.data && Date.now() < campaignsCache.expiresAt) {
+      return res.json(campaignsCache.data);
     }
 
-    // Fetch campaigns live from Meta Graph API (only if Meta Ads credentials exist in .env)
-    let liveCampaigns = [];
-    let metaLiveFetchSucceeded = false;
-    if (metaAdsService.isMetaAdsConfigured() && metaAdsService.getConfiguredAdAccountId()) {
-      try {
-        const metaCamps = await metaAdsService.getLiveCampaigns();
-        metaLiveFetchSucceeded = true;
-        liveCampaigns = metaCamps.map(mc => {
-          // Look for budget on campaign or its first adset
-          let b = 0;
-          if (mc.daily_budget) {
-            b = parseInt(mc.daily_budget, 10) / 100;
-          } else if (mc.adsets?.data?.length > 0 && mc.adsets.data[0].daily_budget) {
-            b = parseInt(mc.adsets.data[0].daily_budget, 10) / 100;
-          }
+    const canFetchLiveMeta = metaAdsService.isMetaAdsConfigured() && Boolean(metaAdsService.getConfiguredAdAccountId());
+    const [storedResult, metaResult] = await Promise.all([
+      db.collection('ad_campaigns').get()
+        .then((snapshot) => {
+          const rows = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+          rows.sort((a, b) => new Date(b.created_at || 0) - new Date(a.created_at || 0));
+          return rows;
+        })
+        .catch((dbErr) => {
+          console.warn('[Ads] Note: Could not fetch campaigns from DB:', dbErr.message);
+          return [];
+        }),
+      canFetchLiveMeta
+        ? metaAdsService.getLiveCampaigns()
+            .then((rows) => ({ ok: true, rows }))
+            .catch((metaErr) => {
+              console.warn('[Ads] Note: Could not fetch live campaigns from Meta:', metaErr.message);
+              return { ok: false, rows: [] };
+            })
+        : Promise.resolve({ ok: false, rows: [] })
+    ]);
 
-          return {
-            id: mc.id,
-            meta_campaign_id: mc.id,
-            name: mc.name,
-            destinationType: mc.objective || 'META_CAMPAIGN',
-            dailyBudget: b,
-            approved: true,
-            published: true,
-            status: mc.status || 'PAUSED',
-            source: 'META_LIVE'
-          };
-        });
-      } catch (metaErr) {
-        console.warn('[Ads] Note: Could not fetch live campaigns from Meta:', metaErr.message);
+    const storedCampaigns = storedResult;
+    const metaLiveFetchSucceeded = metaResult.ok;
+    const liveCampaigns = metaResult.rows.map(mc => {
+      let b = 0;
+      if (mc.daily_budget) {
+        b = parseInt(mc.daily_budget, 10) / 100;
+      } else if (mc.adsets?.data?.length > 0 && mc.adsets.data[0].daily_budget) {
+        b = parseInt(mc.adsets.data[0].daily_budget, 10) / 100;
       }
-    }
+
+      const firstAd = mc.ads?.data?.[0] || null;
+      const creative = metaAdsService.extractCreativeDetails(firstAd?.creative);
+
+      return {
+        id: mc.id,
+        meta_campaign_id: mc.id,
+        name: mc.name,
+        destinationType: mc.objective || 'META_CAMPAIGN',
+        dailyBudget: b,
+        approved: true,
+        published: true,
+        status: mc.status || 'PAUSED',
+        imageUrl: creative.posterUrl || creative.thumbnailUrl || '',
+        thumbnailUrl: creative.thumbnailUrl || creative.posterUrl || '',
+        headline: creative.headline || '',
+        primaryText: creative.primaryText || '',
+        callToActionType: creative.callToActionType || '',
+        source: 'META_LIVE'
+      };
+    });
 
     // Merge without duplicates (favor stored campaign for draft metadata, but sync published status and live status)
     const liveById = new Map(liveCampaigns.map(lc => [lc.id, lc]));
@@ -254,6 +358,7 @@ router.get('/campaigns', async (req, res) => {
       ...liveCampaigns.filter(lc => !storedMetaIds.has(lc.id))
     ];
 
+    campaignsCache = { data: combined, expiresAt: Date.now() + ADS_CACHE_TTL_MS };
     res.json(combined);
   } catch (err) {
     res.json([]);
@@ -271,6 +376,7 @@ router.post('/campaigns/draft', async (req, res) => {
     };
 
     const docRef = await db.collection('ad_campaigns').add(campaignData);
+    invalidateAdsCache();
     res.json({ success: true, id: docRef.id, campaign: { id: docRef.id, ...campaignData } });
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -287,6 +393,7 @@ router.put('/campaigns/:id', async (req, res) => {
     };
 
     await db.collection('ad_campaigns').doc(id).update(updates);
+    invalidateAdsCache();
     res.json({ success: true });
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -297,6 +404,7 @@ router.delete('/campaigns/:id', async (req, res) => {
   try {
     const { id } = req.params;
     await db.collection('ad_campaigns').doc(id).delete();
+    invalidateAdsCache();
     res.json({ success: true, message: 'Campaign draft deleted successfully.' });
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -317,6 +425,7 @@ router.post('/campaigns/:id/approve', async (req, res) => {
       approved_at: new Date().toISOString(),
       updated_at: new Date().toISOString()
     });
+    invalidateAdsCache();
 
     res.json({ success: true, message: 'Campaign successfully approved and ready for publishing.' });
   } catch (err) {
@@ -422,6 +531,7 @@ router.post('/campaigns/:id/publish', async (req, res) => {
       published_at: new Date().toISOString(),
       updated_at: new Date().toISOString()
     });
+    invalidateAdsCache();
 
     res.json({
       success: true,
@@ -476,6 +586,7 @@ router.post('/campaigns/:id/status', async (req, res) => {
 
     // Direct toggle on Meta Graph API
     await metaAdsService.updateCampaignStatus(metaCampaignId, status);
+    invalidateAdsCache();
 
     res.json({ success: true, status, id: metaCampaignId });
   } catch (err) {
@@ -487,6 +598,80 @@ router.post('/campaigns/:id/status', async (req, res) => {
       message: errMsg
     }).catch(() => {});
     res.status(500).json({ error: errMsg });
+  }
+});
+
+/**
+ * 8b. Merged Campaign Details & Ad Poster Creative (Firestore Draft + Live Meta Graph API)
+ */
+router.get('/campaigns/:id/details', async (req, res) => {
+  try {
+    const { id } = req.params;
+    let stored = null;
+    try {
+      const directDoc = await db.collection('ad_campaigns').doc(id).get();
+      if (directDoc.exists) {
+        stored = { id: directDoc.id, ...directDoc.data() };
+      } else {
+        const snap = await db.collection('ad_campaigns').where('meta_campaign_id', '==', id).limit(1).get();
+        if (!snap.empty) {
+          stored = { id: snap.docs[0].id, ...snap.docs[0].data() };
+        }
+      }
+    } catch (dbErr) {
+      console.warn('[Ads Details] Firestore lookup warning:', dbErr.message);
+    }
+
+    const metaId = stored?.meta_campaign_id || (stored && !stored.published ? '' : id);
+    let live = null;
+    if (metaId && metaAdsService.isMetaAdsConfigured()) {
+      try {
+        live = await metaAdsService.getCampaignDetails(metaId);
+      } catch (metaErr) {
+        console.warn('[Ads Details] Meta Graph lookup warning:', metaErr.response?.data?.error?.message || metaErr.message);
+      }
+    }
+
+    if (!stored && !live) {
+      return res.status(404).json({ success: false, error: 'Campaign details not found.' });
+    }
+
+    const storedLocations = Array.isArray(stored?.selectedLocations)
+      ? stored.selectedLocations.map((l) => (typeof l === 'string' ? l : `${l.name || ''}${l.radiusKm ? ` (+${l.radiusKm}km)` : ''}`)).filter(Boolean)
+      : (stored?.locations ? (Array.isArray(stored.locations) ? stored.locations : [String(stored.locations)]) : []);
+
+    const storedInterests = Array.isArray(stored?.interests)
+      ? stored.interests.map((i) => (typeof i === 'string' ? i : i.name)).filter(Boolean)
+      : (typeof stored?.interests === 'string' && stored.interests.trim()
+          ? stored.interests.split(',').map((s) => s.trim()).filter(Boolean)
+          : []);
+
+    const details = {
+      id: live?.id || stored?.id || id,
+      meta_campaign_id: live?.meta_campaign_id || stored?.meta_campaign_id || '',
+      name: live?.name || stored?.name || 'Untitled Campaign',
+      status: live?.status || stored?.status || 'DRAFT',
+      source: live ? 'META_LIVE' : (stored?.source || 'DRAFT'),
+      objective: live?.objective || stored?.objective || stored?.destinationType || '',
+      dailyBudget: live?.dailyBudget || Number(stored?.dailyBudget || stored?.budget || 0) || 0,
+      startTime: live?.startTime || stored?.startTime || stored?.startDate || stored?.created_at || '',
+      posterUrl: live?.posterUrl || stored?.imageUrl || stored?.posterUrl || '',
+      thumbnailUrl: live?.thumbnailUrl || stored?.imageUrl || stored?.thumbnailUrl || '',
+      headline: live?.headline || stored?.headline || '',
+      primaryText: live?.primaryText || stored?.primaryText || '',
+      description: live?.description || stored?.description || '',
+      callToActionType: live?.callToActionType || stored?.callToActionType || (stored?.destinationType === 'WHATSAPP' ? 'WHATSAPP_MESSAGE' : ''),
+      locations: (live?.locations && live.locations.length > 0) ? live.locations : storedLocations,
+      ageMin: live?.ageMin || stored?.ageMin || null,
+      ageMax: live?.ageMax || stored?.ageMax || null,
+      gender: live?.gender || stored?.gender || 'ALL',
+      interests: (live?.interests && live.interests.length > 0) ? live.interests : storedInterests,
+      linkUrl: live?.linkUrl || stored?.websiteUrl || ''
+    };
+
+    res.json({ success: true, details });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
   }
 });
 

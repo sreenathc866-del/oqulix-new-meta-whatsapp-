@@ -138,20 +138,185 @@ async function getPagesAndInstagramAccounts() {
 
 /**
  * Search interest targeting or location targeting using Meta's search API.
+ * When type === 'adgeolocation' and country_code is provided, runs local + global searches
+ * in parallel, deduplicates, and ranks results in the user's region & country first.
  */
-async function searchTargeting(type = 'adinterest', query) {
+async function searchTargeting(type = 'adinterest', query, options = {}) {
   const token = getMetaAccessToken();
   if (!token) throw new Error('META_ADS_ACCESS_TOKEN missing in .env');
 
-  const response = await axios.get(`${getGraphBaseUrl()}/search`, {
+  const graphBaseUrl = getGraphBaseUrl();
+  const countryCode = String(options.country_code || '').trim().toUpperCase();
+  const regionName = String(options.region || '').trim().toLowerCase();
+
+  if (type === 'adgeolocation' && countryCode) {
+    const [localRes, globalRes] = await Promise.all([
+      axios.get(`${graphBaseUrl}/search`, {
+        params: {
+          type,
+          q: query,
+          country_code: countryCode,
+          limit: 15,
+          access_token: token
+        }
+      }).catch(() => ({ data: { data: [] } })),
+      axios.get(`${graphBaseUrl}/search`, {
+        params: {
+          type,
+          q: query,
+          limit: 15,
+          access_token: token
+        }
+      }).catch(() => ({ data: { data: [] } }))
+    ]);
+
+    const seen = new Set();
+    const combined = [];
+    for (const item of [...(localRes.data?.data || []), ...(globalRes.data?.data || [])]) {
+      const dedupeKey = item.key || `${item.name}|${item.region || ''}|${item.country_code || ''}|${item.type || ''}`.toLowerCase();
+      if (seen.has(dedupeKey)) continue;
+      seen.add(dedupeKey);
+
+      const itemCountry = String(item.country_code || '').toUpperCase();
+      const itemRegion = String(item.region || '').toLowerCase();
+      const isLocalCountry = Boolean(countryCode && itemCountry === countryCode);
+      const isLocalRegion = Boolean(
+        isLocalCountry && regionName && itemRegion && (itemRegion.includes(regionName) || regionName.includes(itemRegion))
+      );
+
+      combined.push({
+        ...item,
+        is_local_country: isLocalCountry,
+        is_local_region: isLocalRegion
+      });
+    }
+
+    combined.sort((a, b) => {
+      if (a.is_local_region !== b.is_local_region) return a.is_local_region ? -1 : 1;
+      if (a.is_local_country !== b.is_local_country) return a.is_local_country ? -1 : 1;
+      return 0;
+    });
+    return combined;
+  }
+
+  const response = await axios.get(`${graphBaseUrl}/search`, {
     params: {
-      type: type, // 'adinterest' or 'adgeolocation'
+      type,
       q: query,
+      limit: 15,
       access_token: token
     }
   });
 
   return response.data?.data || [];
+}
+
+/**
+ * Extract normalized poster image, copy, headline, description, and CTA from a Meta Ad Creative.
+ */
+function extractCreativeDetails(creative) {
+  if (!creative || typeof creative !== 'object') {
+    return {
+      posterUrl: '',
+      thumbnailUrl: '',
+      headline: '',
+      primaryText: '',
+      description: '',
+      callToActionType: '',
+      linkUrl: ''
+    };
+  }
+  const oss = creative.object_story_spec || {};
+  const linkData = oss.link_data || {};
+  const videoData = oss.video_data || {};
+  const photoData = oss.photo_data || {};
+
+  const posterUrl =
+    creative.image_url ||
+    linkData.picture ||
+    photoData.url ||
+    videoData.image_url ||
+    creative.thumbnail_url ||
+    '';
+  const thumbnailUrl = creative.thumbnail_url || posterUrl || '';
+  const headline = creative.title || linkData.name || videoData.title || creative.name || '';
+  const primaryText = creative.body || linkData.message || videoData.message || photoData.caption || '';
+  const description = linkData.description || videoData.link_description || '';
+  const callToActionType =
+    creative.call_to_action_type ||
+    linkData.call_to_action?.type ||
+    videoData.call_to_action?.type ||
+    '';
+  const linkUrl =
+    linkData.link ||
+    videoData.call_to_action?.value?.link ||
+    '';
+
+  return {
+    posterUrl,
+    thumbnailUrl,
+    headline,
+    primaryText,
+    description,
+    callToActionType,
+    linkUrl
+  };
+}
+
+function summarizeTargeting(targeting) {
+  if (!targeting || typeof targeting !== 'object') {
+    return { locations: [], ageMin: null, ageMax: null, gender: 'ALL', interests: [] };
+  }
+  const geo = targeting.geo_locations || {};
+  const locations = [];
+  if (Array.isArray(geo.cities)) {
+    geo.cities.forEach((c) => {
+      const r = c.region ? `, ${c.region}` : '';
+      const rad = c.radius ? ` (+${c.radius}${c.distance_unit === 'mile' ? 'mi' : 'km'})` : '';
+      locations.push(`${c.name || c.key}${r}${rad}`);
+    });
+  }
+  if (Array.isArray(geo.regions)) {
+    geo.regions.forEach((r) => locations.push(r.name || r.key));
+  }
+  if (Array.isArray(geo.countries)) {
+    geo.countries.forEach((c) => locations.push(c));
+  }
+  if (Array.isArray(geo.custom_locations)) {
+    geo.custom_locations.forEach((cl) => {
+      locations.push(cl.name || `${cl.latitude?.toFixed?.(2)}, ${cl.longitude?.toFixed?.(2)} (+${cl.radius || 10}${cl.distance_unit === 'mile' ? 'mi' : 'km'})`);
+    });
+  }
+
+  let gender = 'ALL';
+  if (Array.isArray(targeting.genders) && targeting.genders.length === 1) {
+    if (targeting.genders[0] === 1) gender = 'MEN';
+    else if (targeting.genders[0] === 2) gender = 'WOMEN';
+  }
+
+  const interests = [];
+  if (Array.isArray(targeting.flexible_spec)) {
+    targeting.flexible_spec.forEach((spec) => {
+      if (Array.isArray(spec.interests)) {
+        spec.interests.forEach((i) => {
+          if (i.name && !interests.includes(i.name)) interests.push(i.name);
+        });
+      }
+    });
+  }
+  if (Array.isArray(targeting.interests)) {
+    targeting.interests.forEach((i) => {
+      if (i.name && !interests.includes(i.name)) interests.push(i.name);
+    });
+  }
+
+  return {
+    locations,
+    ageMin: targeting.age_min || null,
+    ageMax: targeting.age_max || null,
+    gender,
+    interests
+  };
 }
 
 /**
@@ -380,7 +545,7 @@ async function getLiveCampaigns(adAccountId) {
   try {
     const res = await axios.get(`${getGraphBaseUrl()}/${cleanAccountId}/campaigns`, {
       params: {
-        fields: 'id,name,status,objective,daily_budget,lifetime_budget,created_time,start_time,adsets{id,name,daily_budget,status}',
+        fields: 'id,name,status,objective,daily_budget,lifetime_budget,created_time,start_time,adsets.limit(5){id,name,daily_budget,status,start_time,end_time,targeting},ads.limit(5){id,name,status,creative{id,name,title,body,image_url,thumbnail_url,object_story_spec,call_to_action_type}}',
         access_token: token,
         limit: 50
       }
@@ -390,6 +555,52 @@ async function getLiveCampaigns(adAccountId) {
     console.warn('[Meta Ads] getLiveCampaigns error:', err.response?.data?.error?.message || err.message);
     return [];
   }
+}
+
+/**
+ * Fetch detailed campaign creative, poster image, and targeting directly from Meta Graph API.
+ */
+async function getCampaignDetails(campaignId) {
+  const token = getMetaAccessToken();
+  if (!token || !campaignId) return null;
+
+  const res = await axios.get(`${getGraphBaseUrl()}/${campaignId}`, {
+    params: {
+      fields: 'id,name,status,objective,daily_budget,lifetime_budget,created_time,start_time,stop_time,adsets.limit(5){id,name,daily_budget,lifetime_budget,status,start_time,end_time,targeting},ads.limit(5){id,name,status,creative{id,name,title,body,image_url,thumbnail_url,object_story_spec,call_to_action_type}}',
+      access_token: token
+    }
+  });
+
+  const mc = res.data || null;
+  if (!mc) return null;
+
+  const firstAdSet = mc.adsets?.data?.[0] || null;
+  const firstAd = mc.ads?.data?.[0] || null;
+  const creativeDetails = extractCreativeDetails(firstAd?.creative);
+  const targetingSummary = summarizeTargeting(firstAdSet?.targeting);
+
+  let dailyBudget = 0;
+  if (mc.daily_budget) {
+    dailyBudget = parseInt(mc.daily_budget, 10) / 100;
+  } else if (firstAdSet?.daily_budget) {
+    dailyBudget = parseInt(firstAdSet.daily_budget, 10) / 100;
+  }
+
+  return {
+    id: mc.id,
+    meta_campaign_id: mc.id,
+    name: mc.name,
+    status: mc.status || 'PAUSED',
+    objective: mc.objective || '',
+    dailyBudget,
+    startTime: mc.start_time || firstAdSet?.start_time || mc.created_time || '',
+    stopTime: mc.stop_time || firstAdSet?.end_time || '',
+    adName: firstAd?.name || '',
+    adSetName: firstAdSet?.name || '',
+    ...creativeDetails,
+    ...targetingSummary,
+    source: 'META_LIVE'
+  };
 }
 
 /**
@@ -477,6 +688,8 @@ module.exports = {
   getAdAccounts,
   getPagesAndInstagramAccounts,
   searchTargeting,
+  extractCreativeDetails,
+  getCampaignDetails,
   uploadAdImage,
   createCampaign,
   createAdSet,

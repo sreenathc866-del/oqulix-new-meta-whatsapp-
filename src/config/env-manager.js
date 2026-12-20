@@ -229,7 +229,7 @@ function syncEnvIfChanged({ force = false } = {}) {
   }
 
   const now = Date.now();
-  if (!force && now - lastStatCheckAt < 200) {
+  if (!force && now - lastStatCheckAt < 1000) {
     return { added: [], changed: [], removed: [] };
   }
   lastStatCheckAt = now;

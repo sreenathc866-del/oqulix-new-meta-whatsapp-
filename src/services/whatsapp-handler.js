@@ -449,64 +449,68 @@ async function processIncomingWhatsApp(phoneNumber, customerName, msgObject, mes
       return;
     }
 
-    // Save incoming message
+    // Save incoming message, update lead metadata, and fetch conversation history in parallel (saves 2 Firestore RTTs)
     if (lead) {
-      try {
-        await db.collection('conversations').add({
-          lead_id: lead.id,
-          sender: 'customer',
-          message: incomingMessage,
-          timestamp: new Date().toISOString()
-        });
-      } catch (insertErr) {
-        console.error('[WhatsApp] Failed to save customer message:', insertErr);
+      const msgTimestamp = new Date().toISOString();
+      const customerMsgDoc = {
+        lead_id: lead.id,
+        sender: 'customer',
+        message: incomingMessage,
+        timestamp: msgTimestamp
+      };
+
+      const leadDocRef = db.collection('leads').doc(lead.id);
+      const currentUnread = Number(lead.unread_count || 0);
+      const baselineScore = resolveLegacyScore(lead);
+      const baselineTier = getScoreTier(baselineScore);
+      const leadUpdates = {
+        unread_count: currentUnread + 1,
+        last_message: incomingMessage.startsWith('[Voice Message]') ? '🎤 Voice Note' : (incomingMessage.length > 50 ? incomingMessage.substring(0, 50) + '...' : incomingMessage),
+        last_message_sender: 'customer',
+        updated_at: msgTimestamp
+      };
+      if (isGenericLeadName(lead.customer_name) && !isGenericLeadName(customerName)) {
+        leadUpdates.customer_name = String(customerName).trim();
+        lead.customer_name = leadUpdates.customer_name;
+      }
+      if (lead.lead_score === undefined || lead.lead_score === null || !Number.isFinite(Number(lead.lead_score))) {
+        leadUpdates.lead_score = baselineScore;
+        lead.lead_score = baselineScore;
+      }
+      if (!lead.score_tier || lead.lead_status === 'BROADCAST' || ['HOT', 'WARM', 'COLD', 'UNQUALIFIED'].includes(String(lead.lead_status || '').toUpperCase())) {
+        leadUpdates.score_tier = baselineTier;
+        leadUpdates.lead_status = baselineTier;
+        lead.score_tier = baselineTier;
+        lead.lead_status = baselineTier;
       }
 
-      // Update lead with unread counter, name (if improved), baseline score, last message preview, and latest timestamp
-      try {
-        const leadDocRef = db.collection('leads').doc(lead.id);
-        const currentUnread = Number(lead.unread_count || 0);
-        const baselineScore = resolveLegacyScore(lead);
-        const baselineTier = getScoreTier(baselineScore);
-        const leadUpdates = {
-          unread_count: currentUnread + 1,
-          last_message: incomingMessage.startsWith('[Voice Message]') ? '🎤 Voice Note' : (incomingMessage.length > 50 ? incomingMessage.substring(0, 50) + '...' : incomingMessage),
-          last_message_sender: 'customer',
-          updated_at: new Date().toISOString()
-        };
-        if (isGenericLeadName(lead.customer_name) && !isGenericLeadName(customerName)) {
-          leadUpdates.customer_name = String(customerName).trim();
-          lead.customer_name = leadUpdates.customer_name;
-        }
-        if (lead.lead_score === undefined || lead.lead_score === null || !Number.isFinite(Number(lead.lead_score))) {
-          leadUpdates.lead_score = baselineScore;
-          lead.lead_score = baselineScore;
-        }
-        if (!lead.score_tier || lead.lead_status === 'BROADCAST' || ['HOT', 'WARM', 'COLD', 'UNQUALIFIED'].includes(String(lead.lead_status || '').toUpperCase())) {
-          leadUpdates.score_tier = baselineTier;
-          leadUpdates.lead_status = baselineTier;
-          lead.score_tier = baselineTier;
-          lead.lead_status = baselineTier;
-        }
-        await leadDocRef.update(leadUpdates);
-        lead.unread_count = currentUnread + 1;
-      } catch (leadUpErr) {
-        console.error('[WhatsApp] Failed to update lead unread status:', leadUpErr);
-      }
-
-      // Fetch history (get latest 10 messages) without requiring a composite index in Firestore
       let chronologicalHistory = [];
-      try {
-        const historySnap = await db.collection('conversations')
-          .where('lead_id', '==', lead.id)
-          .get();
-        if (!historySnap.empty) {
-          const allMsgs = historySnap.docs.map(doc => doc.data());
-          allMsgs.sort((a, b) => new Date(a.timestamp || 0) - new Date(b.timestamp || 0));
-          chronologicalHistory = allMsgs.slice(-20);
+      const [, , historySnap] = await Promise.all([
+        db.collection('conversations').add(customerMsgDoc).catch((insertErr) => {
+          console.error('[WhatsApp] Failed to save customer message:', insertErr);
+        }),
+        leadDocRef.update(leadUpdates).then(() => {
+          lead.unread_count = currentUnread + 1;
+        }).catch((leadUpErr) => {
+          console.error('[WhatsApp] Failed to update lead unread status:', leadUpErr);
+        }),
+        db.collection('conversations').where('lead_id', '==', lead.id).get().catch((convErr) => {
+          console.warn('[WhatsApp] Failed to fetch conversation history:', convErr.message);
+          return null;
+        })
+      ]);
+
+      if (historySnap && !historySnap.empty) {
+        const allMsgs = historySnap.docs.map(doc => doc.data());
+        allMsgs.sort((a, b) => new Date(a.timestamp || 0) - new Date(b.timestamp || 0));
+        // Ensure current incoming message is at the end even if concurrent read ran before add committed
+        const last = allMsgs[allMsgs.length - 1];
+        if (!last || last.sender !== 'customer' || last.message !== incomingMessage || Math.abs(new Date(last.timestamp || 0) - new Date(msgTimestamp)) > 2000) {
+          allMsgs.push(customerMsgDoc);
         }
-      } catch (convErr) {
-        console.warn('[WhatsApp] Failed to fetch conversation history:', convErr.message);
+        chronologicalHistory = allMsgs.slice(-20);
+      } else {
+        chronologicalHistory = [customerMsgDoc];
       }
 
       if (chronologicalHistory.length > 0) {
@@ -569,7 +573,8 @@ async function processIncomingWhatsApp(phoneNumber, customerName, msgObject, mes
   }
 
   if (messageId) {
-    await markMessageAsRead(messageId);
+    // Non-blocking read receipt so AI reply starts immediately
+    markMessageAsRead(messageId).catch(() => {});
   }
 
   // Check active AI training profile

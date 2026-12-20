@@ -14,7 +14,7 @@
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="default">
     <meta name="apple-mobile-web-app-title" content="WhatsApp CRM">
-    <link rel="stylesheet" href="style.css?v=41">
+    <link rel="stylesheet" href="style.css?v=42">
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
     <!-- Leaflet CSS & JS for Interactive Audience Radius Map -->
     <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="" />
@@ -1009,9 +1009,19 @@
                             </div>
                         </div>
 
-                        <!-- Locations with Live Meta Autocomplete & Interactive Radius Map -->
+                        <!-- Locations with Live Meta Autocomplete, Region Priority & Interactive Radius Map -->
                         <div style="margin-bottom: 1.25rem;">
-                            <label style="display: block; font-size: 0.8rem; font-weight: 600; margin-bottom: 4px;">Locations</label>
+                            <div style="display: flex; justify-content: space-between; align-items: center; gap: 6px; flex-wrap: wrap; margin-bottom: 6px;">
+                                <label style="display: block; font-size: 0.8rem; font-weight: 600; margin: 0;">Locations</label>
+                                <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
+                                    <button type="button" id="loc-region-toggle" onclick="toggleGeoRegionPriority()" class="loc-pill-btn" title="Toggle prioritizing locations near your current region">
+                                        📍 Priority: Detecting...
+                                    </button>
+                                    <button type="button" id="loc-pin-current-btn" onclick="pinCurrentLocation()" class="loc-pill-btn loc-pin-btn" title="Pin your current city/region on the map">
+                                        🎯 Pin Current Location
+                                    </button>
+                                </div>
+                            </div>
                             
                             <!-- Search Input with Auto-complete Dropdown -->
                             <div style="position: relative; margin-bottom: 8px;">
@@ -1085,9 +1095,9 @@
 
         <!-- CRM Leads Dashboard Panel -->
         <section class="detail-panel" id="crm-panel" style="display: none; background: var(--bg-primary); flex-direction: column; overflow-y: auto; overflow-x: hidden; height: 100%; min-height: 0; padding: 0.75rem 1rem;">
-            <!-- Header Bar -->
-            <div class="crm-header-card">
-                <div class="crm-header-left">
+            <!-- Header Bar (.crm-pipe-header for clean mobile top-right close) -->
+            <div class="crm-header-card crm-pipe-header">
+                <div class="crm-header-left crm-pipe-title-block">
                     <span class="crm-title">
                         <span>📋</span> CRM Leads
                     </span>
@@ -1101,36 +1111,53 @@
                     <button type="button" onclick="openExportExcelModal()" class="crm-action-btn crm-action-export">📊 Export Excel</button>
                     <button type="button" onclick="fetchLeads()" class="crm-action-btn">🔄 Refresh</button>
                 </div>
-                <button type="button" onclick="hideCrmPanel()" class="panel-top-close-btn" title="Close CRM">✕</button>
+                <button type="button" onclick="hideCrmPanel()" class="panel-top-close-btn crm-pipe-close-btn" title="Close CRM">✕</button>
             </div>
 
             <!-- Live Score Summary Cards -->
             <div class="crm-stats-grid">
-                <button type="button" class="crm-stat-card crm-stat-total" onclick="setCrmFilter('ALL')">
+                <button type="button" class="crm-stat-card crm-stat-total" onclick="setCrmPriorityFilter('ALL'); setCrmStageFilter('ALL');">
                     <div class="crm-stat-label">Total Leads</div>
                     <div id="crm-stat-total" class="crm-stat-value">0</div>
                 </button>
-                <button type="button" class="crm-stat-card crm-stat-high" onclick="setCrmFilter('HIGH')">
-                    <div class="crm-stat-label">High Score (75+)</div>
+                <button type="button" class="crm-stat-card crm-stat-high" onclick="setCrmPriorityFilter('HIGH')">
+                    <div class="crm-stat-label">High Priority</div>
                     <div id="crm-stat-high" class="crm-stat-value">0</div>
                 </button>
-                <button type="button" class="crm-stat-card crm-stat-medium" onclick="setCrmFilter('MEDIUM')">
-                    <div class="crm-stat-label">Medium (45–74)</div>
+                <button type="button" class="crm-stat-card crm-stat-medium" onclick="setCrmPriorityFilter('MEDIUM')">
+                    <div class="crm-stat-label">Medium Priority</div>
                     <div id="crm-stat-medium" class="crm-stat-value">0</div>
                 </button>
-                <button type="button" class="crm-stat-card crm-stat-low" onclick="setCrmFilter('LOW')">
-                    <div class="crm-stat-label">Low (0–44)</div>
+                <button type="button" class="crm-stat-card crm-stat-low" onclick="setCrmPriorityFilter('LOW')">
+                    <div class="crm-stat-label">Low Priority</div>
                     <div id="crm-stat-low" class="crm-stat-value">0</div>
                 </button>
-                <button type="button" class="crm-stat-card crm-stat-notcalled" onclick="setCrmFilter('NOT_CALLED')">
+                <button type="button" class="crm-stat-card crm-stat-notcalled" onclick="setCrmStageFilter('NOT_CALLED')">
                     <div class="crm-stat-label">Not Called</div>
                     <div id="crm-stat-notcalled" class="crm-stat-value">0</div>
                 </button>
             </div>
 
-            <!-- Main CRM Card: Search, Filters, Sort & Auto-Updating Leads List -->
+            <!-- Today's Follow-Ups Box (shown ONLY when >= 1 follow-up is due today or overdue from a past date) -->
+            <div id="crm-followups-box" class="crm-followups-box" style="display: none;">
+                <div class="crm-followups-header">
+                    <span class="crm-followups-title">⏰ Today's Follow-Ups</span>
+                    <span id="crm-followups-count" class="crm-followups-count">0</span>
+                </div>
+                <div id="crm-followups-list" class="crm-followups-list"></div>
+            </div>
+
+            <!-- Main CRM Card: Source Tabs, Stage Filter, Search, Sort/Month, Priority Bar & Leads -->
             <div class="crm-table-card">
                 <div class="crm-toolbar">
+                    <!-- Source Tabs -->
+                    <div class="crm-source-tabs" id="crm-source-tabs">
+                        <button type="button" id="crm-src-ALL" class="crm-source-tab active" onclick="setCrmSourceTab('ALL')">All Sources</button>
+                        <button type="button" id="crm-src-WHATSAPP" class="crm-source-tab" onclick="setCrmSourceTab('WHATSAPP')">WhatsApp</button>
+                        <button type="button" id="crm-src-META_AD" class="crm-source-tab" onclick="setCrmSourceTab('META_AD')">Meta Ads</button>
+                        <button type="button" id="crm-src-MANUAL" class="crm-source-tab" onclick="setCrmSourceTab('MANUAL')">Manual</button>
+                    </div>
+
                     <div class="crm-search-box">
                         <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" style="width: 15px; height: 15px; color: var(--text-secondary); flex-shrink: 0;">
                             <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-5.197-5.197m0 0A7.5 7.5 0 105.196 5.196a7.5 7.5 0 0010.607 10.607z" />
@@ -1141,22 +1168,39 @@
 
                     <div class="crm-toolbar-right">
                         <div class="crm-filter-chips" id="crm-filter-chips">
-                            <button type="button" id="crm-chip-ALL" class="crm-filter-chip active" onclick="setCrmFilter('ALL')">All</button>
-                            <button type="button" id="crm-chip-HIGH" class="crm-filter-chip" onclick="setCrmFilter('HIGH')">⭐ High (75+)</button>
-                            <button type="button" id="crm-chip-MEDIUM" class="crm-filter-chip" onclick="setCrmFilter('MEDIUM')">Medium (45–74)</button>
-                            <button type="button" id="crm-chip-LOW" class="crm-filter-chip" onclick="setCrmFilter('LOW')">Low (0–44)</button>
-                            <button type="button" id="crm-chip-NOT_CALLED" class="crm-filter-chip" onclick="setCrmFilter('NOT_CALLED')">Not Called</button>
-                            <button type="button" id="crm-chip-NOT_TAKEN" class="crm-filter-chip" onclick="setCrmFilter('NOT_TAKEN')">Not Taken</button>
-                            <button type="button" id="crm-chip-CALLED" class="crm-filter-chip" onclick="setCrmFilter('CALLED')">Called</button>
-                            <button type="button" id="crm-chip-SPAM" class="crm-filter-chip" onclick="setCrmFilter('SPAM')">🚫 Spam</button>
+                            <button type="button" id="crm-stage-ALL" class="crm-filter-chip active" onclick="setCrmStageFilter('ALL')">All Stages</button>
+                            <button type="button" id="crm-stage-NEW" class="crm-filter-chip" onclick="setCrmStageFilter('NEW')">New</button>
+                            <button type="button" id="crm-stage-NOT_CALLED" class="crm-filter-chip" onclick="setCrmStageFilter('NOT_CALLED')">Not Called</button>
+                            <button type="button" id="crm-stage-NOT_TAKEN" class="crm-filter-chip" onclick="setCrmStageFilter('NOT_TAKEN')">Not Taken</button>
+                            <button type="button" id="crm-stage-CALLED" class="crm-filter-chip" onclick="setCrmStageFilter('CALLED')">Called</button>
+                            <button type="button" id="crm-stage-FOLLOW_UP" class="crm-filter-chip" onclick="setCrmStageFilter('FOLLOW_UP')">Follow-Up</button>
+                            <button type="button" id="crm-stage-CONVERTED" class="crm-filter-chip" onclick="setCrmStageFilter('CONVERTED')">🏆 Deal Won</button>
+                            <button type="button" id="crm-stage-LOST" class="crm-filter-chip" onclick="setCrmStageFilter('LOST')">Lost</button>
+                            <button type="button" id="crm-stage-SPAM" class="crm-filter-chip" onclick="setCrmStageFilter('SPAM')">🚫 Spam</button>
                         </div>
 
-                        <select id="crm-sort-select" class="crm-sort-select" onchange="onCrmSortChange(this.value)" title="Sort Leads">
-                            <option value="SCORE_DESC">Sort: Highest Score</option>
-                            <option value="RECENT">Sort: Latest Message</option>
-                            <option value="NEWEST">Sort: Newest Added</option>
-                        </select>
+                        <div class="crm-sort-month-row">
+                            <select id="crm-sort-select" class="crm-sort-select" onchange="onCrmSortChange(this.value)" title="Sort Leads">
+                                <option value="RECENT">⇅ Recent First</option>
+                                <option value="NEWEST">⇅ Newest Leads</option>
+                                <option value="SCORE_DESC">⇅ High Score First</option>
+                                <option value="NAME_ASC">⇅ Name (A–Z)</option>
+                            </select>
+
+                            <select id="crm-month-select" class="crm-sort-select" onchange="onCrmMonthChange(this.value)" title="Filter by Month">
+                                <option value="ALL">All Months</option>
+                            </select>
+                        </div>
                     </div>
+                </div>
+
+                <!-- Dedicated One-Tap Priority Filter Bar (live counts scoped to active Source, Stage & Month) -->
+                <div class="crm-priority-bar" id="crm-priority-bar">
+                    <span class="crm-priority-label">Priority:</span>
+                    <button type="button" id="crm-prio-ALL" class="crm-prio-chip active" onclick="setCrmPriorityFilter('ALL')">All <span id="crm-prio-count-ALL" class="crm-prio-count">0</span></button>
+                    <button type="button" id="crm-prio-HIGH" class="crm-prio-chip prio-high" onclick="setCrmPriorityFilter('HIGH')">High Only <span id="crm-prio-count-HIGH" class="crm-prio-count">0</span></button>
+                    <button type="button" id="crm-prio-MEDIUM" class="crm-prio-chip prio-medium" onclick="setCrmPriorityFilter('MEDIUM')">Medium Only <span id="crm-prio-count-MEDIUM" class="crm-prio-count">0</span></button>
+                    <button type="button" id="crm-prio-LOW" class="crm-prio-chip prio-low" onclick="setCrmPriorityFilter('LOW')">Low Only <span id="crm-prio-count-LOW" class="crm-prio-count">0</span></button>
                 </div>
 
                 <!-- Desktop Table View -->
@@ -1165,11 +1209,11 @@
                         <thead>
                             <tr>
                                 <th style="width: 24%;">Lead (Name &amp; Number)</th>
-                                <th style="width: 18%;">Score (0–100)</th>
-                                <th style="width: 26%;">Interest &amp; Last Message</th>
-                                <th style="width: 13%;">Call Status</th>
+                                <th style="width: 13%;">Priority</th>
+                                <th style="width: 27%;">Interest &amp; Last Message</th>
+                                <th style="width: 14%;">Status / Stage</th>
                                 <th style="width: 9%;">Updated</th>
-                                <th style="width: 10%; text-align: right;">Actions</th>
+                                <th style="width: 13%; text-align: right;">Actions</th>
                             </tr>
                         </thead>
                         <tbody id="crm-table-body">
@@ -1196,15 +1240,16 @@
         </div>
     </main>
 
-    <!-- CRM Add / Edit Lead Modal -->
-    <div id="crm-edit-modal" class="modal-overlay" style="display: none; z-index: 100020;">
-        <div class="modal-content" style="max-width: 520px; width: 94%; max-height: 90vh; overflow-y: auto; text-align: left; align-items: stretch; padding: 1.35rem 1.5rem;">
-            <div style="display: flex; justify-content: space-between; align-items: center; width: 100%; margin-bottom: 1rem;">
-                <h3 id="crm-modal-title" style="margin: 0; font-size: 1.08rem; color: var(--text-primary);">➕ Add New CRM Lead</h3>
+    <!-- CRM Add / Edit Lead Modal (Bottom-sheet friendly on mobile) -->
+    <div id="crm-edit-modal" class="modal-overlay" style="display: none; z-index: 100020;" onclick="if(event.target===this) closeCrmEditModal()">
+        <div class="modal-content crm-sheet-modal" style="max-width: 520px; width: 94%; max-height: 90vh; text-align: left; align-items: stretch; padding: 0; overflow: hidden;">
+            <div style="display: flex; justify-content: space-between; align-items: center; width: 100%; padding: 1rem 1.25rem; border-bottom: 1px solid var(--border-color); flex-shrink: 0;">
+                <h3 id="crm-modal-title" style="margin: 0; font-size: 1.06rem; color: var(--text-primary);">➕ Add New CRM Lead</h3>
                 <button type="button" onclick="closeCrmEditModal()" style="background: none; border: none; font-size: 1.25rem; cursor: pointer; color: var(--text-secondary);">✖</button>
             </div>
+            <div class="crm-sheet-body" style="padding: 1rem 1.25rem; overflow-y: auto; flex: 1; min-height: 0; width: 100%;">
             <input type="hidden" id="crm-edit-id">
-            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 0.7rem; width: 100%; margin-bottom: 0.75rem;">
+            <div class="camp-two-col" style="display: grid; grid-template-columns: 1fr 1fr; gap: 0.7rem; width: 100%; margin-bottom: 0.75rem;">
                 <div>
                     <label style="display: block; font-size: 0.78rem; font-weight: 600; color: var(--text-secondary); margin-bottom: 4px;">Customer Name *</label>
                     <input type="text" id="crm-edit-name" style="width: 100%; padding: 8px 10px; border: 1px solid var(--border-color); border-radius: 6px; background: var(--bg-primary); color: var(--text-primary); font-size: 0.88rem; box-sizing: border-box;">
@@ -1217,55 +1262,24 @@
             <div style="width: 100%; margin-bottom: 0.8rem;">
                 <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px;">
                     <label style="font-size: 0.78rem; font-weight: 600; color: var(--text-secondary);">Lead Score (0–100)</label>
-                    <span id="crm-edit-tier-preview" class="status-badge score-medium">50 · Medium</span>
+                    <span id="crm-edit-tier-preview" class="status-badge score-medium">MEDIUM</span>
                 </div>
                 <div style="display: flex; align-items: center; gap: 10px;">
                     <input type="range" id="crm-edit-score-range" min="0" max="100" value="50" oninput="syncCrmEditScore(this.value, 'slider')" style="flex: 1; accent-color: #00a884;">
                     <input type="number" id="crm-edit-score" min="0" max="100" value="50" oninput="syncCrmEditScore(this.value, 'input')" onblur="syncCrmEditScore(this.value, 'blur')" style="width: 68px; padding: 6px 8px; border: 1px solid var(--border-color); border-radius: 6px; background: var(--bg-primary); color: var(--text-primary); font-weight: 700; text-align: center;">
                 </div>
-                <div style="font-size: 0.72rem; color: var(--text-secondary); margin-top: 3px;">75–100 = High Score &nbsp;•&nbsp; 45–74 = Medium &nbsp;•&nbsp; 0–44 = Low</div>
+                <div style="font-size: 0.72rem; color: var(--text-secondary); margin-top: 3px;">75–100 = HIGH &nbsp;•&nbsp; 45–74 = MEDIUM &nbsp;•&nbsp; 0–44 = LOW</div>
             </div>
-            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 0.7rem; width: 100%; margin-bottom: 0.75rem;">
+            <div class="camp-two-col" style="display: grid; grid-template-columns: 1fr 1fr; gap: 0.7rem; width: 100%; margin-bottom: 0.75rem;">
                 <div>
-                    <label style="display: block; font-size: 0.78rem; font-weight: 600; color: var(--text-secondary); margin-bottom: 4px;">Email (Optional)</label>
-                    <input type="email" id="crm-edit-email" style="width: 100%; padding: 8px 10px; border: 1px solid var(--border-color); border-radius: 6px; background: var(--bg-primary); color: var(--text-primary); font-size: 0.85rem; box-sizing: border-box;">
-                </div>
-                <div>
-                    <label style="display: block; font-size: 0.78rem; font-weight: 600; color: var(--text-secondary); margin-bottom: 4px;">Location / City</label>
-                    <input type="text" id="crm-edit-location" style="width: 100%; padding: 8px 10px; border: 1px solid var(--border-color); border-radius: 6px; background: var(--bg-primary); color: var(--text-primary); font-size: 0.85rem; box-sizing: border-box;">
-                </div>
-            </div>
-            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 0.7rem; width: 100%; margin-bottom: 0.75rem;">
-                <div>
-                    <label style="display: block; font-size: 0.78rem; font-weight: 600; color: var(--text-secondary); margin-bottom: 4px;">Business Type / Company</label>
-                    <input type="text" id="crm-edit-business" style="width: 100%; padding: 8px 10px; border: 1px solid var(--border-color); border-radius: 6px; background: var(--bg-primary); color: var(--text-primary); font-size: 0.85rem; box-sizing: border-box;">
-                </div>
-                <div>
-                    <label style="display: block; font-size: 0.78rem; font-weight: 600; color: var(--text-secondary); margin-bottom: 4px;">Service / Product</label>
-                    <input type="text" id="crm-edit-service" style="width: 100%; padding: 8px 10px; border: 1px solid var(--border-color); border-radius: 6px; background: var(--bg-primary); color: var(--text-primary); font-size: 0.85rem; box-sizing: border-box;">
-                </div>
-            </div>
-            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 0.7rem; width: 100%; margin-bottom: 0.75rem;">
-                <div>
-                    <label style="display: block; font-size: 0.78rem; font-weight: 600; color: var(--text-secondary); margin-bottom: 4px;">Budget</label>
-                    <input type="text" id="crm-edit-budget" style="width: 100%; padding: 8px 10px; border: 1px solid var(--border-color); border-radius: 6px; background: var(--bg-primary); color: var(--text-primary); font-size: 0.85rem; box-sizing: border-box;">
-                </div>
-                <div>
-                    <label style="display: block; font-size: 0.78rem; font-weight: 600; color: var(--text-secondary); margin-bottom: 4px;">Timeline</label>
-                    <input type="text" id="crm-edit-timeline" style="width: 100%; padding: 8px 10px; border: 1px solid var(--border-color); border-radius: 6px; background: var(--bg-primary); color: var(--text-primary); font-size: 0.85rem; box-sizing: border-box;">
-                </div>
-            </div>
-            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 0.7rem; width: 100%; margin-bottom: 0.75rem;">
-                <div>
-                    <label style="display: block; font-size: 0.78rem; font-weight: 600; color: var(--text-secondary); margin-bottom: 4px;">Lead Source</label>
-                    <select id="crm-edit-source" style="width: 100%; padding: 8px 10px; border: 1px solid var(--border-color); border-radius: 6px; background: var(--bg-primary); color: var(--text-primary); font-size: 0.85rem; box-sizing: border-box;">
-                        <option value="MANUAL">Manual Entry</option>
-                        <option value="PHONE_CALL">Phone Call</option>
-                        <option value="WALK_IN">Walk-In</option>
-                        <option value="REFERRAL">Referral</option>
-                        <option value="WHATSAPP">WhatsApp</option>
-                        <option value="META_AD">Meta Ad</option>
-                        <option value="WEBSITE">Website</option>
+                    <label style="display: block; font-size: 0.78rem; font-weight: 600; color: var(--text-secondary); margin-bottom: 4px;">Pipeline Stage</label>
+                    <select id="crm-edit-stage" style="width: 100%; padding: 8px 10px; border: 1px solid var(--border-color); border-radius: 6px; background: var(--bg-primary); color: var(--text-primary); font-size: 0.85rem; box-sizing: border-box;">
+                        <option value="NEW">New</option>
+                        <option value="CONTACTED">Contacted</option>
+                        <option value="FOLLOW_UP">Follow-Up</option>
+                        <option value="NEGOTIATION">Negotiation</option>
+                        <option value="CONVERTED">🏆 Deal Won</option>
+                        <option value="LOST">Lost</option>
                     </select>
                 </div>
                 <div>
@@ -1277,14 +1291,139 @@
                     </select>
                 </div>
             </div>
-            <div style="width: 100%; margin-bottom: 1rem;">
+            <div style="width: 100%; margin-bottom: 0.75rem;">
+                <label style="display: flex; justify-content: space-between; align-items: center; font-size: 0.78rem; font-weight: 600; color: var(--text-secondary); margin-bottom: 4px;">
+                    <span>Next Follow-Up (Date &amp; Time)</span>
+                    <button type="button" onclick="document.getElementById('crm-edit-followup-datetime').value=''" style="background:none;border:none;color:#0284c7;font-size:0.72rem;font-weight:600;cursor:pointer;padding:0;">Clear</button>
+                </label>
+                <input type="datetime-local" id="crm-edit-followup-datetime" class="crm-datetime-input">
+                <label style="display: inline-flex; align-items: center; gap: 6px; font-size: 0.76rem; color: var(--text-secondary); margin-top: 6px; cursor: pointer;">
+                    <input type="checkbox" id="crm-edit-followup-done">
+                    <span>Mark follow-up as Done</span>
+                </label>
+            </div>
+            <div class="camp-two-col" style="display: grid; grid-template-columns: 1fr 1fr; gap: 0.7rem; width: 100%; margin-bottom: 0.75rem;">
+                <div>
+                    <label style="display: block; font-size: 0.78rem; font-weight: 600; color: var(--text-secondary); margin-bottom: 4px;">Email (Optional)</label>
+                    <input type="email" id="crm-edit-email" style="width: 100%; padding: 8px 10px; border: 1px solid var(--border-color); border-radius: 6px; background: var(--bg-primary); color: var(--text-primary); font-size: 0.85rem; box-sizing: border-box;">
+                </div>
+                <div>
+                    <label style="display: block; font-size: 0.78rem; font-weight: 600; color: var(--text-secondary); margin-bottom: 4px;">Location / City</label>
+                    <input type="text" id="crm-edit-location" style="width: 100%; padding: 8px 10px; border: 1px solid var(--border-color); border-radius: 6px; background: var(--bg-primary); color: var(--text-primary); font-size: 0.85rem; box-sizing: border-box;">
+                </div>
+            </div>
+            <div class="camp-two-col" style="display: grid; grid-template-columns: 1fr 1fr; gap: 0.7rem; width: 100%; margin-bottom: 0.75rem;">
+                <div>
+                    <label style="display: block; font-size: 0.78rem; font-weight: 600; color: var(--text-secondary); margin-bottom: 4px;">Business Type / Company</label>
+                    <input type="text" id="crm-edit-business" style="width: 100%; padding: 8px 10px; border: 1px solid var(--border-color); border-radius: 6px; background: var(--bg-primary); color: var(--text-primary); font-size: 0.85rem; box-sizing: border-box;">
+                </div>
+                <div>
+                    <label style="display: block; font-size: 0.78rem; font-weight: 600; color: var(--text-secondary); margin-bottom: 4px;">Service / Product</label>
+                    <input type="text" id="crm-edit-service" style="width: 100%; padding: 8px 10px; border: 1px solid var(--border-color); border-radius: 6px; background: var(--bg-primary); color: var(--text-primary); font-size: 0.85rem; box-sizing: border-box;">
+                </div>
+            </div>
+            <div class="camp-two-col" style="display: grid; grid-template-columns: 1fr 1fr; gap: 0.7rem; width: 100%; margin-bottom: 0.75rem;">
+                <div>
+                    <label style="display: block; font-size: 0.78rem; font-weight: 600; color: var(--text-secondary); margin-bottom: 4px;">Budget</label>
+                    <input type="text" id="crm-edit-budget" style="width: 100%; padding: 8px 10px; border: 1px solid var(--border-color); border-radius: 6px; background: var(--bg-primary); color: var(--text-primary); font-size: 0.85rem; box-sizing: border-box;">
+                </div>
+                <div>
+                    <label style="display: block; font-size: 0.78rem; font-weight: 600; color: var(--text-secondary); margin-bottom: 4px;">Timeline</label>
+                    <input type="text" id="crm-edit-timeline" style="width: 100%; padding: 8px 10px; border: 1px solid var(--border-color); border-radius: 6px; background: var(--bg-primary); color: var(--text-primary); font-size: 0.85rem; box-sizing: border-box;">
+                </div>
+            </div>
+            <div style="width: 100%; margin-bottom: 0.75rem;">
+                <label style="display: block; font-size: 0.78rem; font-weight: 600; color: var(--text-secondary); margin-bottom: 4px;">Lead Source</label>
+                <select id="crm-edit-source" style="width: 100%; padding: 8px 10px; border: 1px solid var(--border-color); border-radius: 6px; background: var(--bg-primary); color: var(--text-primary); font-size: 0.85rem; box-sizing: border-box;">
+                    <option value="MANUAL">Manual Entry</option>
+                    <option value="PHONE_CALL">Phone Call</option>
+                    <option value="WALK_IN">Walk-In</option>
+                    <option value="REFERRAL">Referral</option>
+                    <option value="WHATSAPP">WhatsApp</option>
+                    <option value="META_AD">Meta Ad</option>
+                    <option value="WEBSITE">Website</option>
+                </select>
+            </div>
+            <div style="width: 100%; margin-bottom: 0.5rem;">
                 <label style="display: block; font-size: 0.78rem; font-weight: 600; color: var(--text-secondary); margin-bottom: 4px;">Notes / Requirements</label>
                 <textarea id="crm-edit-notes" rows="2" style="width: 100%; padding: 8px 10px; border: 1px solid var(--border-color); border-radius: 6px; background: var(--bg-primary); color: var(--text-primary); font-size: 0.85rem; resize: vertical; box-sizing: border-box;"></textarea>
             </div>
-            <div id="crm-edit-error" style="display: none; width: 100%; margin-bottom: 0.8rem; padding: 8px 10px; border-radius: 6px; background: #fee2e2; color: #b91c1c; font-size: 0.82rem; font-weight: 600; box-sizing: border-box;"></div>
-            <div style="display: flex; justify-content: flex-end; gap: 8px; width: 100%;">
+            <div id="crm-edit-error" style="display: none; width: 100%; margin-bottom: 0.5rem; padding: 8px 10px; border-radius: 6px; background: #fee2e2; color: #b91c1c; font-size: 0.82rem; font-weight: 600; box-sizing: border-box;"></div>
+            </div>
+            <div class="crm-sheet-footer" style="display: flex; justify-content: flex-end; gap: 8px; width: 100%; padding: 0.8rem 1.25rem; border-top: 1px solid var(--border-color); background: var(--bg-surface); flex-shrink: 0;">
                 <button type="button" onclick="closeCrmEditModal()" class="btn-cancel" style="padding: 8px 16px;">Cancel</button>
                 <button type="button" id="crm-edit-save-btn" onclick="saveCrmLeadEdit()" class="primary-btn" style="background: #00a884; padding: 8px 18px; width: auto;">💾 Save Lead</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Post-Call Update Modal (Bottom-sheet friendly on mobile) -->
+    <div id="post-call-modal" class="modal-overlay" style="display: none; z-index: 100025;" onclick="if(event.target===this) closePostCallModal()">
+        <div class="modal-content crm-sheet-modal" style="max-width: 440px; width: 94%; max-height: 88vh; text-align: left; align-items: stretch; padding: 0; overflow: hidden;">
+            <div style="display: flex; justify-content: space-between; align-items: center; width: 100%; padding: 0.95rem 1.2rem; border-bottom: 1px solid var(--border-color); flex-shrink: 0;">
+                <div>
+                    <h3 style="margin: 0; font-size: 1.04rem; color: var(--text-primary);">📞 Post-Call Update</h3>
+                    <div id="pc-lead-subtitle" style="font-size: 0.76rem; color: var(--text-secondary); margin-top: 2px;"></div>
+                </div>
+                <button type="button" onclick="closePostCallModal()" style="background: none; border: none; font-size: 1.2rem; cursor: pointer; color: var(--text-secondary);">✖</button>
+            </div>
+            <div class="crm-sheet-body" style="padding: 1rem 1.2rem; overflow-y: auto; flex: 1; min-height: 0; width: 100%;">
+                <input type="hidden" id="pc-lead-id">
+                <div class="camp-two-col" style="display: grid; grid-template-columns: 1fr 1fr; gap: 0.7rem; margin-bottom: 0.8rem;">
+                    <div>
+                        <label style="display: block; font-size: 0.78rem; font-weight: 600; color: var(--text-secondary); margin-bottom: 4px;">Call Result</label>
+                        <select id="pc-call-status" style="width: 100%; padding: 8px 10px; border: 1px solid var(--border-color); border-radius: 6px; background: var(--bg-primary); color: var(--text-primary); font-size: 0.88rem; box-sizing: border-box;">
+                            <option value="CALLED">✓ Called / Spoke</option>
+                            <option value="NOT_TAKEN">📵 Not Taken / Busy</option>
+                            <option value="NOT_CALLED">Not Called</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label style="display: block; font-size: 0.78rem; font-weight: 600; color: var(--text-secondary); margin-bottom: 4px;">Pipeline Stage</label>
+                        <select id="pc-stage" style="width: 100%; padding: 8px 10px; border: 1px solid var(--border-color); border-radius: 6px; background: var(--bg-primary); color: var(--text-primary); font-size: 0.88rem; box-sizing: border-box;">
+                            <option value="CONTACTED">Contacted</option>
+                            <option value="FOLLOW_UP">Follow-Up</option>
+                            <option value="NEGOTIATION">Negotiation</option>
+                            <option value="CONVERTED">🏆 Deal Won</option>
+                            <option value="LOST">Lost</option>
+                            <option value="NEW">New</option>
+                        </select>
+                    </div>
+                </div>
+                <div style="margin-bottom: 0.8rem;">
+                    <label style="display: flex; justify-content: space-between; align-items: center; font-size: 0.78rem; font-weight: 600; color: var(--text-secondary); margin-bottom: 4px;">
+                        <span>Next Follow-Up (Date &amp; Time)</span>
+                        <button type="button" onclick="document.getElementById('pc-followup-datetime').value=''" style="background:none;border:none;color:#0284c7;font-size:0.72rem;font-weight:600;cursor:pointer;padding:0;">Clear</button>
+                    </label>
+                    <input type="datetime-local" id="pc-followup-datetime" class="crm-datetime-input">
+                </div>
+                <div style="margin-bottom: 0.4rem;">
+                    <label style="display: block; font-size: 0.78rem; font-weight: 600; color: var(--text-secondary); margin-bottom: 4px;">Call Notes</label>
+                    <textarea id="pc-notes" rows="3" style="width: 100%; padding: 9px 10px; border: 1px solid var(--border-color); border-radius: 6px; background: var(--bg-primary); color: var(--text-primary); font-size: 0.9rem; resize: vertical; box-sizing: border-box;"></textarea>
+                </div>
+            </div>
+            <div class="crm-sheet-footer" style="display: flex; justify-content: flex-end; gap: 8px; width: 100%; padding: 0.8rem 1.2rem; border-top: 1px solid var(--border-color); background: var(--bg-surface); flex-shrink: 0;">
+                <button type="button" onclick="closePostCallModal()" class="btn-cancel" style="padding: 8px 16px;">Cancel</button>
+                <button type="button" id="pc-save-btn" onclick="savePostCallUpdate()" class="primary-btn" style="background: #00a884; padding: 8px 20px; width: auto;">💾 Save</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- View Ad Poster & Campaign Details Modal -->
+    <div id="ad-preview-modal" class="modal-overlay" style="display: none; z-index: 100030;" onclick="if(event.target===this) closeAdPreviewModal()">
+        <div class="modal-content crm-sheet-modal" style="max-width: 720px; width: 95%; max-height: 90vh; text-align: left; align-items: stretch; padding: 0; overflow: hidden;">
+            <div style="display: flex; justify-content: space-between; align-items: center; width: 100%; padding: 0.9rem 1.2rem; border-bottom: 1px solid var(--border-color); flex-shrink: 0;">
+                <div style="min-width: 0; padding-right: 10px;">
+                    <h3 id="ad-preview-title" style="margin: 0; font-size: 1.05rem; color: var(--text-primary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">🖼️ Ad Poster &amp; Campaign Details</h3>
+                    <div id="ad-preview-subtitle" style="font-size: 0.74rem; color: var(--text-secondary); margin-top: 2px;"></div>
+                </div>
+                <button type="button" onclick="closeAdPreviewModal()" style="background: none; border: none; font-size: 1.25rem; cursor: pointer; color: var(--text-secondary); flex-shrink: 0;">✖</button>
+            </div>
+            <div id="ad-preview-body" class="crm-sheet-body" style="padding: 1rem 1.2rem; overflow-y: auto; flex: 1; min-height: 0; width: 100%;">
+                <div style="text-align: center; padding: 2rem; color: var(--text-secondary);">Loading campaign details...</div>
+            </div>
+            <div class="crm-sheet-footer" style="display: flex; justify-content: flex-end; gap: 8px; width: 100%; padding: 0.75rem 1.2rem; border-top: 1px solid var(--border-color); background: var(--bg-surface); flex-shrink: 0;">
+                <button type="button" onclick="closeAdPreviewModal()" class="btn-cancel" style="padding: 8px 18px;">Close</button>
             </div>
         </div>
     </div>
@@ -1882,7 +2021,7 @@
 
     <!-- SheetJS (xlsx-js-style) for Native Real Excel .xlsx Export with Colors & Formatted Columns -->
     <script src="https://cdn.jsdelivr.net/npm/xlsx-js-style@1.2.0/dist/xlsx.bundle.js"></script>
-    <script src="app.js?v=59"></script>
+    <script src="app.js?v=61"></script>
     <script>
         if ('serviceWorker' in navigator) {
             window.addEventListener('load', () => {

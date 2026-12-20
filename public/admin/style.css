@@ -2274,3 +2274,483 @@ body.dark-mode .crm-table tbody tr.crm-row-high {
         display: flex !important;
     }
 }
+
+/* ============================================
+   CRM Priority Bar, Source Tabs, Follow-Ups Box,
+   Unified Datetime Input, Bottom-Sheet Modals,
+   Ad Preview Modal & Geo Region Badges
+   ============================================ */
+
+/* Source Tabs */
+.crm-source-tabs {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    overflow-x: auto;
+    flex-wrap: nowrap;
+    padding-bottom: 2px;
+}
+
+.crm-source-tab {
+    border: 1px solid var(--border-color);
+    background: var(--bg-primary);
+    color: var(--text-secondary);
+    font-size: 0.78rem;
+    font-weight: 700;
+    padding: 5px 12px;
+    border-radius: 7px;
+    cursor: pointer;
+    white-space: nowrap;
+    flex-shrink: 0;
+}
+
+.crm-source-tab.active {
+    background: #2563eb;
+    border-color: #2563eb;
+    color: #ffffff;
+}
+
+/* Sort + Month row */
+.crm-sort-month-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-shrink: 0;
+}
+
+/* Dedicated One-Tap Priority Filter Bar */
+.crm-priority-bar {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 0.5rem 0.85rem;
+    border-bottom: 1px solid var(--border-color);
+    background: var(--bg-primary);
+    overflow-x: auto;
+    flex-wrap: nowrap;
+    flex-shrink: 0;
+}
+
+.crm-priority-label {
+    font-size: 0.74rem;
+    font-weight: 700;
+    color: var(--text-secondary);
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    flex-shrink: 0;
+    margin-right: 2px;
+}
+
+.crm-prio-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    border: 1px solid var(--border-color);
+    background: var(--bg-surface);
+    color: var(--text-primary);
+    font-size: 0.76rem;
+    font-weight: 700;
+    padding: 4px 10px;
+    border-radius: 999px;
+    cursor: pointer;
+    white-space: nowrap;
+    flex-shrink: 0;
+}
+
+.crm-prio-chip.active {
+    background: #0f172a;
+    border-color: #0f172a;
+    color: #ffffff;
+}
+
+body.dark-mode .crm-prio-chip.active {
+    background: #e2e8f0;
+    border-color: #e2e8f0;
+    color: #0f172a;
+}
+
+.crm-prio-chip.prio-high.active {
+    background: #059669;
+    border-color: #059669;
+    color: #ffffff;
+}
+
+.crm-prio-chip.prio-medium.active {
+    background: #d97706;
+    border-color: #d97706;
+    color: #ffffff;
+}
+
+.crm-prio-chip.prio-low.active {
+    background: #475569;
+    border-color: #475569;
+    color: #ffffff;
+}
+
+.crm-prio-count {
+    font-size: 0.68rem;
+    font-weight: 800;
+    padding: 1px 6px;
+    border-radius: 999px;
+    background: rgba(148, 163, 184, 0.22);
+}
+
+.crm-prio-chip.active .crm-prio-count {
+    background: rgba(255, 255, 255, 0.22);
+    color: inherit;
+}
+
+/* Crisp color-coded row priority badges (no raw numbers) */
+.crm-prio-badge {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 0.7rem;
+    font-weight: 800;
+    letter-spacing: 0.04em;
+    padding: 3px 9px;
+    border-radius: 999px;
+    white-space: nowrap;
+}
+
+.crm-prio-badge.is-high {
+    background: rgba(16, 185, 129, 0.16);
+    color: #047857;
+    border: 1px solid rgba(16, 185, 129, 0.35);
+}
+
+.crm-prio-badge.is-medium {
+    background: rgba(245, 158, 11, 0.18);
+    color: #b45309;
+    border: 1px solid rgba(245, 158, 11, 0.38);
+}
+
+.crm-prio-badge.is-low {
+    background: rgba(100, 116, 139, 0.15);
+    color: #475569;
+    border: 1px solid rgba(100, 116, 139, 0.3);
+}
+
+.crm-prio-badge.is-spam {
+    background: rgba(239, 68, 68, 0.15);
+    color: #b91c1c;
+    border: 1px solid rgba(239, 68, 68, 0.35);
+}
+
+body.dark-mode .crm-prio-badge.is-high { color: #34d399; }
+body.dark-mode .crm-prio-badge.is-medium { color: #fbbf24; }
+body.dark-mode .crm-prio-badge.is-low { color: #cbd5e1; }
+body.dark-mode .crm-prio-badge.is-spam { color: #f87171; }
+
+/* Deal Won pill */
+.deal-won-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    background: #dcfce7;
+    color: #15803d;
+    border: 1px solid #86efac;
+    font-size: 0.66rem;
+    font-weight: 800;
+    border-radius: 999px;
+    padding: 1px 7px;
+    white-space: nowrap;
+}
+
+.deal-won-header-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    background: #059669;
+    color: #ffffff;
+    font-size: 0.72rem;
+    font-weight: 800;
+    border-radius: 4px;
+    padding: 2px 7px;
+    white-space: nowrap;
+}
+
+/* Future Follow-up Quiet Tag */
+.crm-followup-tag {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 0.7rem;
+    font-weight: 600;
+    color: #0369a1;
+    background: rgba(2, 132, 199, 0.1);
+    border: 1px solid rgba(2, 132, 199, 0.22);
+    border-radius: 6px;
+    padding: 1px 6px;
+    margin-top: 3px;
+    white-space: nowrap;
+}
+
+body.dark-mode .crm-followup-tag {
+    color: #7dd3fc;
+}
+
+/* Today's Follow-Ups Box */
+.crm-followups-box {
+    background: var(--bg-surface);
+    border: 1px solid rgba(245, 158, 11, 0.45);
+    border-left: 4px solid #f59e0b;
+    border-radius: 10px;
+    padding: 0.7rem 0.9rem;
+    flex-shrink: 0;
+}
+
+.crm-followups-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 0.55rem;
+}
+
+.crm-followups-title {
+    font-size: 0.88rem;
+    font-weight: 800;
+    color: #b45309;
+}
+
+body.dark-mode .crm-followups-title {
+    color: #fbbf24;
+}
+
+.crm-followups-count {
+    font-size: 0.72rem;
+    font-weight: 800;
+    background: #fef3c7;
+    color: #b45309;
+    padding: 2px 8px;
+    border-radius: 999px;
+}
+
+.crm-followups-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.crm-followup-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+    background: var(--bg-primary);
+    border: 1px solid var(--border-color);
+    border-radius: 8px;
+    padding: 7px 10px;
+}
+
+.crm-followup-item.is-overdue {
+    border-color: rgba(239, 68, 68, 0.4);
+    background: rgba(239, 68, 68, 0.05);
+}
+
+.crm-followup-when {
+    font-size: 0.73rem;
+    font-weight: 700;
+    color: #b45309;
+}
+
+.crm-followup-item.is-overdue .crm-followup-when {
+    color: #dc2626;
+}
+
+/* Unified datetime-local input */
+.crm-datetime-input {
+    width: 100%;
+    padding: 9px 10px;
+    border: 1px solid var(--border-color);
+    border-radius: 6px;
+    background: var(--bg-primary);
+    color: var(--text-primary);
+    font-size: 0.88rem;
+    font-family: inherit;
+    box-sizing: border-box;
+    color-scheme: light;
+}
+
+body.dark-mode .crm-datetime-input {
+    color-scheme: dark;
+}
+
+/* Geo Priority & Pin Current Location pills */
+.loc-pill-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 0.72rem;
+    font-weight: 700;
+    padding: 4px 9px;
+    border-radius: 999px;
+    border: 1px solid rgba(37, 99, 235, 0.35);
+    background: rgba(37, 99, 235, 0.1);
+    color: #1d4ed8;
+    cursor: pointer;
+    white-space: nowrap;
+}
+
+.loc-pill-btn.is-global {
+    border-color: var(--border-color);
+    background: var(--bg-surface);
+    color: var(--text-secondary);
+}
+
+.loc-pin-btn {
+    border-color: rgba(16, 185, 129, 0.4);
+    background: rgba(16, 185, 129, 0.12);
+    color: #047857;
+}
+
+body.dark-mode .loc-pill-btn { color: #93c5fd; }
+body.dark-mode .loc-pill-btn.is-global { color: var(--text-secondary); }
+body.dark-mode .loc-pin-btn { color: #34d399; }
+
+.loc-near-badge {
+    font-size: 0.62rem;
+    font-weight: 800;
+    background: #dcfce7;
+    color: #15803d;
+    border: 1px solid #86efac;
+    padding: 1px 6px;
+    border-radius: 4px;
+    letter-spacing: 0.04em;
+    margin-left: 4px;
+}
+
+/* Ad Preview Modal Grid */
+.ad-preview-layout {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 1rem;
+    align-items: start;
+}
+
+.ad-preview-poster-wrap {
+    background: var(--bg-primary);
+    border: 1px solid var(--border-color);
+    border-radius: 10px;
+    overflow: hidden;
+    text-align: center;
+}
+
+.ad-preview-poster-wrap img {
+    width: 100%;
+    max-height: 360px;
+    object-fit: contain;
+    display: block;
+    background: #0f172a;
+}
+
+.ad-details-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+}
+
+.ad-detail-cell {
+    background: var(--bg-primary);
+    border: 1px solid var(--border-color);
+    border-radius: 8px;
+    padding: 8px 10px;
+}
+
+.ad-detail-label {
+    font-size: 0.66rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--text-secondary);
+    margin-bottom: 2px;
+}
+
+.ad-detail-value {
+    font-size: 0.82rem;
+    font-weight: 700;
+    color: var(--text-primary);
+    word-break: break-word;
+}
+
+/* Mobile bottom-sheet & iPhone keyboard fixes */
+@media (max-width: 768px) {
+    .crm-pipe-header {
+        position: relative !important;
+    }
+
+    .crm-pipe-title-block {
+        padding-right: 42px !important;
+        width: 100%;
+    }
+
+    .crm-pipe-close-btn {
+        position: absolute !important;
+        top: 0 !important;
+        right: 0 !important;
+        border-radius: 0 10px 0 8px !important;
+    }
+
+    .crm-toolbar-right {
+        flex-direction: column;
+        align-items: stretch;
+        gap: 8px;
+    }
+
+    .crm-sort-month-row {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 8px;
+        width: 100%;
+    }
+
+    .crm-sort-month-row .crm-sort-select {
+        width: 100%;
+        min-width: 0;
+    }
+
+    .crm-datetime-input {
+        font-size: 16px !important;
+    }
+
+    .ad-preview-layout {
+        grid-template-columns: 1fr;
+    }
+
+    body.modal-keyboard-open .modal-overlay {
+        top: var(--vv-top, 0px) !important;
+        height: var(--vv-height, 100dvh) !important;
+        bottom: auto !important;
+        overflow: hidden !important;
+    }
+
+    body.modal-keyboard-open .crm-sheet-modal {
+        max-height: calc(var(--vv-height, 100dvh) - 10px) !important;
+    }
+}
+
+@media (max-width: 640px) {
+    .modal-overlay {
+        justify-content: flex-end !important;
+        align-items: stretch !important;
+        padding: 0 !important;
+    }
+
+    .crm-sheet-modal {
+        width: 100% !important;
+        max-width: 100% !important;
+        border-radius: 16px 16px 0 0 !important;
+        max-height: 92dvh !important;
+        display: flex !important;
+        flex-direction: column !important;
+        min-height: 0 !important;
+    }
+
+    .crm-sheet-body {
+        min-height: 0 !important;
+        flex: 1 1 auto !important;
+        overflow-y: auto !important;
+        -webkit-overflow-scrolling: touch;
+    }
+}
