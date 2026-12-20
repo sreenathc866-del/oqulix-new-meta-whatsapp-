@@ -1902,6 +1902,13 @@ let connectedPages = [];
 let allCampaignsCache = [];
 let uploadedAdImagePublicUrl = '';
 let uploadedAdImageHash = '';
+let uploadedAdMediaType = 'IMAGE';
+let uploadedAdVideoId = '';
+let uploadedAdVideoUrl = '';
+
+function isVideoMediaUrl(url) {
+    return /\.(mp4|mov|m4v|webm)(?:[?#].*)?$/i.test(String(url || '').trim()) || /^data:video\//i.test(String(url || '').trim());
+}
 
 function toggleAdsPanel() {
     const adsPanel = document.getElementById('ads-panel');
@@ -2431,9 +2438,13 @@ async function openAdPreviewModal(campaignId) {
             subtitleEl.innerText = `${srcLabel} • Status: ${String(d.status || 'PAUSED').toUpperCase()} • ID: ${d.meta_campaign_id || d.id || campaignId}`;
         }
 
-        const posterHtml = d.posterUrl
-            ? `<div class="ad-preview-poster-wrap"><img src="${escapeHtmlSafe(d.posterUrl)}" alt="Ad Poster" onerror="this.parentElement.innerHTML='<div style=\\'padding:2.5rem 1rem;color:var(--text-secondary);font-size:0.86rem;\\'>Poster preview unavailable</div>'"></div>`
-            : `<div class="ad-preview-poster-wrap" style="padding: 2.5rem 1rem; color: var(--text-secondary); font-size: 0.86rem;">No ad poster image attached to this campaign yet.</div>`;
+        const videoPlayUrl = d.videoUrl || (d.fallbackAds && d.fallbackAds[0]?.videoUrl) || '';
+        const isVideo = Boolean(d.isVideo || (d.fallbackAds && d.fallbackAds[0]?.isVideo) || isVideoMediaUrl(videoPlayUrl));
+        const posterHtml = isVideo && videoPlayUrl
+            ? `<div class="ad-preview-poster-wrap"><video src="${escapeHtmlSafe(videoPlayUrl)}" ${d.posterUrl ? `poster="${escapeHtmlSafe(d.posterUrl)}"` : ''} controls playsinline style="width:100%;max-height:360px;background:#0f172a;display:block;"></video></div>`
+            : (d.posterUrl
+                ? `<div class="ad-preview-poster-wrap"><img src="${escapeHtmlSafe(d.posterUrl)}" alt="Ad Poster" onerror="this.parentElement.innerHTML='<div style=\\'padding:2.5rem 1rem;color:var(--text-secondary);font-size:0.86rem;\\'>Poster preview unavailable</div>'"></div>`
+                : `<div class="ad-preview-poster-wrap" style="padding: 2.5rem 1rem; color: var(--text-secondary); font-size: 0.86rem;">No ad poster image attached to this campaign yet.</div>`);
 
         const ctaLabel = d.callToActionType ? String(d.callToActionType).replace(/_/g, ' ') : '';
         const ctaBadge = ctaLabel
@@ -2505,6 +2516,15 @@ function closeAdPreviewModal() {
 
 function openNewCampaignModal() {
     document.getElementById('campaign-modal').style.display = 'flex';
+    uploadedAdImagePublicUrl = '';
+    uploadedAdImageHash = '';
+    uploadedAdMediaType = 'IMAGE';
+    uploadedAdVideoId = '';
+    uploadedAdVideoUrl = '';
+    const statusEl = document.getElementById('camp-media-upload-status');
+    if (statusEl) statusEl.innerText = '';
+    const fileInput = document.getElementById('camp-image-file');
+    if (fileInput) fileInput.value = '';
     fetchUserGeoLocation();
     
     // Set default start date and time if empty
@@ -3047,21 +3067,129 @@ function updateAdPreview() {
     const primaryText = document.getElementById('camp-primary-text').value || 'Transform your clinic with state-of-the-art VR rehabilitation.';
     const headline = document.getElementById('camp-headline').value || `Chat with ${appBrandName}`;
     const description = document.getElementById('camp-description').value || 'Instant responses on WhatsApp';
-    const imageUrl = uploadedAdImagePublicUrl || document.getElementById('camp-image-url').value;
+    const manualUrl = (document.getElementById('camp-image-url').value || '').trim();
+    const isVideo = uploadedAdMediaType === 'VIDEO' || isVideoMediaUrl(uploadedAdVideoUrl || manualUrl);
+    const mediaSrc = isVideo
+        ? (uploadedAdVideoUrl || manualUrl)
+        : (uploadedAdImagePublicUrl || manualUrl);
 
     document.getElementById('preview-primary-text').innerText = primaryText;
     document.getElementById('preview-headline').innerText = headline;
     document.getElementById('preview-desc').innerText = description;
 
     const imgBox = document.getElementById('preview-image-box');
-    if (imageUrl) {
-        imgBox.innerHTML = `<img src="${imageUrl}" style="width: 100%; height: 100%; object-fit: cover;" onerror="this.onerror=null; this.parentElement.innerHTML='<span style=\\'color:#9ca3af;font-size:0.85rem;\\'>Image loading failed</span>';" />`;
+    if (isVideo && mediaSrc) {
+        const posterAttr = uploadedAdImagePublicUrl ? `poster="${escapeHtmlSafe(uploadedAdImagePublicUrl)}"` : '';
+        imgBox.innerHTML = `<video src="${escapeHtmlSafe(mediaSrc)}" ${posterAttr} controls playsinline style="width: 100%; max-height: 360px; object-fit: cover; background: #0f172a; display: block;"></video>`;
+    } else if (mediaSrc) {
+        imgBox.innerHTML = `<img src="${escapeHtmlSafe(mediaSrc)}" style="width: 100%; height: 100%; object-fit: cover;" onerror="this.onerror=null; this.parentElement.innerHTML='<span style=\\'color:#9ca3af;font-size:0.85rem;\\'>Image loading failed</span>';" />`;
+    } else {
+        imgBox.innerHTML = `<span style="color: #9ca3af; font-size: 0.85rem;">Ad Creative Media</span>`;
     }
+}
+
+async function captureVideoCoverThumbnail(file) {
+    return new Promise((resolve) => {
+        const video = document.createElement('video');
+        const objUrl = URL.createObjectURL(file);
+        let settled = false;
+        const finish = (blob) => {
+            if (settled) return;
+            settled = true;
+            URL.revokeObjectURL(objUrl);
+            resolve(blob || null);
+        };
+        video.preload = 'metadata';
+        video.muted = true;
+        video.playsInline = true;
+        video.onloadedmetadata = () => {
+            const seekTarget = Number.isFinite(video.duration) && video.duration > 0
+                ? Math.min(0.5, video.duration / 2)
+                : 0.1;
+            try {
+                video.currentTime = seekTarget;
+            } catch (_) {
+                finish(null);
+            }
+        };
+        video.onseeked = () => {
+            try {
+                const canvas = document.createElement('canvas');
+                canvas.width = Math.max(1, video.videoWidth || 720);
+                canvas.height = Math.max(1, video.videoHeight || 720);
+                const ctx = canvas.getContext('2d');
+                ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+                canvas.toBlob((blob) => finish(blob), 'image/jpeg', 0.88);
+            } catch (_) {
+                finish(null);
+            }
+        };
+        video.onerror = () => finish(null);
+        setTimeout(() => finish(null), 5000);
+        video.src = objUrl;
+    });
 }
 
 async function handleAdImageUpload(event) {
     const file = event.target.files[0];
     if (!file) return;
+
+    const statusEl = document.getElementById('camp-media-upload-status');
+    const isVideo = String(file.type || '').startsWith('video/') || isVideoMediaUrl(file.name);
+
+    if (isVideo) {
+        uploadedAdMediaType = 'VIDEO';
+        uploadedAdVideoId = '';
+        uploadedAdVideoUrl = URL.createObjectURL(file);
+        if (statusEl) statusEl.innerHTML = '<span style="color:#0284c7;font-weight:600;">⏳ Uploading video &amp; capturing cover thumbnail...</span>';
+        updateAdPreview();
+
+        const adAccountId = (connectedAdAccounts && connectedAdAccounts[0]?.id) ? connectedAdAccounts[0].id : '';
+        const videoForm = new FormData();
+        videoForm.append('video', file);
+        if (adAccountId) videoForm.append('adAccountId', adAccountId);
+
+        const thumbPromise = (async () => {
+            const thumbBlob = await captureVideoCoverThumbnail(file);
+            if (!thumbBlob) return null;
+            const thumbForm = new FormData();
+            thumbForm.append('image', thumbBlob, 'video-cover.jpg');
+            if (adAccountId) thumbForm.append('adAccountId', adAccountId);
+            const tRes = await fetch('/api/ads/upload-image', { method: 'POST', body: thumbForm });
+            return tRes.json();
+        })().catch(() => null);
+
+        const videoPromise = fetch('/api/ads/upload-video', { method: 'POST', body: videoForm })
+            .then((r) => r.json())
+            .catch((err) => ({ success: false, error: err.message }));
+
+        const [videoData, thumbData] = await Promise.all([videoPromise, thumbPromise]);
+        if (thumbData && thumbData.publicUrl) {
+            uploadedAdImagePublicUrl = thumbData.publicUrl;
+            uploadedAdImageHash = thumbData.imageHash || '';
+        }
+        if (videoData && videoData.publicUrl) {
+            uploadedAdVideoUrl = videoData.publicUrl;
+            uploadedAdVideoId = videoData.videoId || '';
+            const urlInput = document.getElementById('camp-image-url');
+            if (urlInput) urlInput.value = videoData.publicUrl;
+            if (statusEl) {
+                statusEl.innerHTML = uploadedAdVideoId
+                    ? '<span style="color:#10b981;font-weight:700;">✅ Video &amp; cover thumbnail synced to Meta!</span>'
+                    : '<span style="color:#10b981;font-weight:600;">✅ Video &amp; cover saved (will sync to Meta on Publish).</span>';
+            }
+        } else if (statusEl) {
+            statusEl.innerHTML = `<span style="color:#ef4444;">Video upload failed: ${escapeHtmlSafe(videoData?.error || 'Unknown error')}</span>`;
+        }
+        updateAdPreview();
+        return;
+    }
+
+    // Standard Image Upload
+    uploadedAdMediaType = 'IMAGE';
+    uploadedAdVideoId = '';
+    uploadedAdVideoUrl = '';
+    if (statusEl) statusEl.innerHTML = '<span style="color:#0284c7;font-weight:600;">⏳ Uploading image...</span>';
 
     // Instant local preview via FileReader (works immediately even before network upload)
     const reader = new FileReader();
@@ -3088,9 +3216,11 @@ async function handleAdImageUpload(event) {
             uploadedAdImageHash = data.imageHash || '';
             document.getElementById('camp-image-url').value = data.publicUrl;
             updateAdPreview();
+            if (statusEl) statusEl.innerHTML = '<span style="color:#10b981;font-weight:600;">✅ Image uploaded!</span>';
         }
     } catch (err) {
         console.warn('Background upload note:', err.message);
+        if (statusEl) statusEl.innerHTML = `<span style="color:#ef4444;">Upload failed: ${escapeHtmlSafe(err.message)}</span>`;
     }
 }
 
@@ -3099,7 +3229,10 @@ async function saveCampaignDraft() {
     const primaryText = document.getElementById('camp-primary-text').value;
     const headline = document.getElementById('camp-headline').value;
     const description = document.getElementById('camp-description').value;
-    const imageUrl = uploadedAdImagePublicUrl || document.getElementById('camp-image-url').value;
+    const manualMediaUrl = (document.getElementById('camp-image-url').value || '').trim();
+    const isVideoDraft = uploadedAdMediaType === 'VIDEO' || Boolean(uploadedAdVideoId || uploadedAdVideoUrl) || isVideoMediaUrl(manualMediaUrl);
+    const imageUrl = isVideoDraft ? (uploadedAdImagePublicUrl || '') : (uploadedAdImagePublicUrl || manualMediaUrl);
+    const videoUrl = isVideoDraft ? (uploadedAdVideoUrl || manualMediaUrl) : '';
     const destinationType = document.getElementById('camp-destination').value;
     const placements = document.getElementById('camp-placements').value;
     const rawBudget = Math.round(Number(document.getElementById('camp-budget').value) || 0);
@@ -3185,8 +3318,13 @@ async function saveCampaignDraft() {
         primaryText,
         headline,
         description,
+        mediaType: isVideoDraft ? 'VIDEO' : 'IMAGE',
         imageUrl,
         imageHash: uploadedAdImageHash,
+        thumbnailUrl: isVideoDraft ? (uploadedAdImagePublicUrl || '') : '',
+        thumbnailHash: isVideoDraft ? (uploadedAdImageHash || '') : '',
+        videoUrl,
+        videoId: isVideoDraft ? (uploadedAdVideoId || '') : '',
         destinationType,
         whatsappPhoneNumber: cleanWaNumber,
         websiteUrl: websiteUrl,
@@ -5986,6 +6124,7 @@ window.closePostCallModal = closePostCallModal;
 window.savePostCallUpdate = savePostCallUpdate;
 window.markFollowupDone = markFollowupDone;
 window.openAdPreviewModal = openAdPreviewModal;
+window.viewCampaignDetails = openAdPreviewModal;
 window.closeAdPreviewModal = closeAdPreviewModal;
 window.toggleGeoRegionPriority = toggleGeoRegionPriority;
 window.pinCurrentLocation = pinCurrentLocation;

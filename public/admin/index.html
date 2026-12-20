@@ -730,9 +730,10 @@
                                 <input type="text" id="camp-description" style="width: 100%; padding: 8px 12px; border: 1px solid var(--border-color); border-radius: 6px;" oninput="updateAdPreview()">
                             </div>
                             <div style="margin-bottom: 0.75rem;">
-                                <label style="display: block; font-size: 0.8rem; font-weight: 600; margin-bottom: 4px;">Ad Image (Upload or URL)</label>
-                                <input type="file" id="camp-image-file" accept="image/*" style="width: 100%; margin-bottom: 4px;" onchange="handleAdImageUpload(event)">
-                                <input type="text" id="camp-image-url" placeholder="Or paste public image URL..." style="width: 100%; padding: 6px 10px; border: 1px solid var(--border-color); border-radius: 6px;" oninput="updateAdPreview()">
+                                <label style="display: block; font-size: 0.8rem; font-weight: 600; margin-bottom: 4px;">Ad Media — Image or Video (MP4 / MOV)</label>
+                                <input type="file" id="camp-image-file" accept="image/*,video/mp4,video/quicktime,video/*" style="width: 100%; margin-bottom: 4px;" onchange="handleAdImageUpload(event)">
+                                <input type="text" id="camp-image-url" placeholder="Or paste public image/video URL..." style="width: 100%; padding: 6px 10px; border: 1px solid var(--border-color); border-radius: 6px;" oninput="updateAdPreview()">
+                                <div id="camp-media-upload-status" style="font-size: 0.76rem; color: var(--text-secondary); margin-top: 4px;"></div>
                             </div>
                         </div>
 
@@ -2021,7 +2022,7 @@
 
     <!-- SheetJS (xlsx-js-style) for Native Real Excel .xlsx Export with Colors & Formatted Columns -->
     <script src="https://cdn.jsdelivr.net/npm/xlsx-js-style@1.2.0/dist/xlsx.bundle.js"></script>
-    <script src="app.js?v=61"></script>
+    <script src="app.js?v=62"></script>
     <script>
         if ('serviceWorker' in navigator) {
             window.addEventListener('load', () => {

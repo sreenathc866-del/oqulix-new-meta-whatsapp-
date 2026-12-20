@@ -255,6 +255,69 @@ router.post('/upload-image', upload.single('image'), async (req, res) => {
 });
 
 /**
+ * 4b. Upload Ad Creative Video (MP4 / MOV)
+ */
+router.post('/upload-video', upload.single('video'), async (req, res) => {
+  try {
+    const file = req.file;
+    if (!file) return res.status(400).json({ error: 'No video file provided' });
+    const { adAccountId } = req.body;
+
+    // 1. Save locally to public/uploads/ad_creatives for instant preview
+    const uploadsDir = path.join(process.cwd(), 'public', 'uploads', 'ad_creatives');
+    if (!fs.existsSync(uploadsDir)) {
+      fs.mkdirSync(uploadsDir, { recursive: true });
+    }
+
+    const sanitizedName = file.originalname.replace(/[^a-zA-Z0-9.-]/g, '_');
+    const localFilename = `ad-video-${Date.now()}-${sanitizedName}`;
+    const localFilePath = path.join(uploadsDir, localFilename);
+    fs.writeFileSync(localFilePath, file.buffer);
+
+    let publicUrl = `/uploads/ad_creatives/${localFilename}`;
+
+    // 2. Also try saving to Firebase Storage if bucket is configured
+    try {
+      const fbFilename = `ad_creatives/${localFilename}`;
+      const fileUpload = bucket.file(fbFilename);
+      await fileUpload.save(file.buffer, {
+        contentType: file.mimetype || 'video/mp4',
+        public: true
+      });
+      await fileUpload.makePublic();
+      publicUrl = `https://storage.googleapis.com/${bucket.name}/${fbFilename}`;
+    } catch (e) {
+      // Keep local publicUrl as reliable fallback
+    }
+
+    // 3. Upload video to Meta Ad Account if configured
+    let metaVideoId = null;
+    const targetAdAccount = adAccountId || metaAdsService.getConfiguredAdAccountId();
+    if (targetAdAccount && metaAdsService.isMetaAdsConfigured()) {
+      try {
+        const metaRes = await metaAdsService.uploadAdVideo(
+          targetAdAccount,
+          file.buffer,
+          file.originalname,
+          file.mimetype || 'video/mp4'
+        );
+        metaVideoId = metaRes.id;
+      } catch (metaErr) {
+        console.warn('Could not sync video directly to Meta yet:', metaErr.response?.data?.error?.message || metaErr.message);
+      }
+    }
+
+    res.json({
+      success: true,
+      publicUrl,
+      videoId: metaVideoId
+    });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+/**
  * 5. Campaign Drafts (List, Create, Update)
  */
 router.get('/campaigns', async (req, res) => {
@@ -496,11 +559,33 @@ router.post('/campaigns/:id/publish', async (req, res) => {
       endTime: c.endTime || undefined
     });
 
-    // Step 3: Create Meta Ad Creative
+    // Step 3: Upload local video if needed, then create Meta Ad Creative (IMAGE or VIDEO)
+    const isVideoDraft = String(c.mediaType || '').toUpperCase() === 'VIDEO' || Boolean(c.videoId || c.videoUrl);
+    let resolvedVideoId = c.videoId || '';
+    if (isVideoDraft && !resolvedVideoId && c.videoUrl && String(c.videoUrl).startsWith('/uploads/')) {
+      const localVideoPath = path.join(process.cwd(), 'public', String(c.videoUrl).replace(/^\/+/, ''));
+      if (fs.existsSync(localVideoPath)) {
+        const videoBuf = fs.readFileSync(localVideoPath);
+        const ext = path.extname(localVideoPath).toLowerCase();
+        const mime = ext === '.mov' ? 'video/quicktime' : 'video/mp4';
+        const uploaded = await metaAdsService.uploadAdVideo(
+          c.adAccountId,
+          videoBuf,
+          path.basename(localVideoPath),
+          mime
+        );
+        resolvedVideoId = uploaded.id;
+      }
+    }
+
     const metaCreative = await metaAdsService.createAdCreative(c.adAccountId, {
       name: `${c.name} - Creative`,
       pageId: c.pageId,
       instagramActorId: c.instagramActorId,
+      mediaType: isVideoDraft ? 'VIDEO' : 'IMAGE',
+      videoId: resolvedVideoId || undefined,
+      thumbnailHash: c.thumbnailHash || undefined,
+      thumbnailUrl: c.thumbnailUrl || undefined,
       imageHash: c.imageHash,
       imageUrl: c.imageUrl,
       headline: c.headline,
@@ -646,6 +731,15 @@ router.get('/campaigns/:id/details', async (req, res) => {
           ? stored.interests.split(',').map((s) => s.trim()).filter(Boolean)
           : []);
 
+    const storedVideoUrl = stored?.videoUrl || '';
+    const isVideoAd = Boolean(live?.isVideo || String(stored?.mediaType || '').toUpperCase() === 'VIDEO' || storedVideoUrl);
+    const fallbackAds = stored ? [{
+      name: stored.name || 'Draft Ad',
+      videoUrl: storedVideoUrl,
+      isVideo: isVideoAd,
+      posterUrl: stored.thumbnailUrl || stored.imageUrl || ''
+    }] : [];
+
     const details = {
       id: live?.id || stored?.id || id,
       meta_campaign_id: live?.meta_campaign_id || stored?.meta_campaign_id || '',
@@ -655,8 +749,11 @@ router.get('/campaigns/:id/details', async (req, res) => {
       objective: live?.objective || stored?.objective || stored?.destinationType || '',
       dailyBudget: live?.dailyBudget || Number(stored?.dailyBudget || stored?.budget || 0) || 0,
       startTime: live?.startTime || stored?.startTime || stored?.startDate || stored?.created_at || '',
-      posterUrl: live?.posterUrl || stored?.imageUrl || stored?.posterUrl || '',
-      thumbnailUrl: live?.thumbnailUrl || stored?.imageUrl || stored?.thumbnailUrl || '',
+      posterUrl: live?.posterUrl || stored?.thumbnailUrl || stored?.imageUrl || stored?.posterUrl || '',
+      thumbnailUrl: live?.thumbnailUrl || stored?.thumbnailUrl || stored?.imageUrl || '',
+      videoUrl: storedVideoUrl,
+      isVideo: isVideoAd,
+      fallbackAds,
       headline: live?.headline || stored?.headline || '',
       primaryText: live?.primaryText || stored?.primaryText || '',
       description: live?.description || stored?.description || '',
