@@ -2211,6 +2211,7 @@ function renderCampaignsTable() {
             let actionBtns = `<button type="button" onclick="openAdPreviewModal('${safeCampId}')" style="background: rgba(99,102,241,0.12); color: #4f46e5; border: 1px solid rgba(99,102,241,0.35); padding: 5px 10px; border-radius: 5px; cursor: pointer; font-size: 0.78rem; font-weight: 700; white-space: nowrap;" title="View Ad Poster &amp; Targeting">🖼️ View Ad</button>`;
 
             if (isDraft) {
+                actionBtns += `<button type="button" onclick="editCampaignDraft('${safeCampId}')" style="background: rgba(59,130,246,0.12); color: #2563eb; border: 1px solid rgba(59,130,246,0.35); padding: 5px 10px; border-radius: 5px; cursor: pointer; font-size: 0.78rem; font-weight: 700; white-space: nowrap;" title="Edit this draft">✏️ Edit</button>`;
                 if (!isApproved) {
                     actionBtns += `<button onclick="approveCampaign('${safeCampId}', this)" style="background: #10b981; color: white; border: none; padding: 5px 12px; border-radius: 5px; cursor: pointer; font-size: 0.8rem; font-weight: 700; white-space: nowrap; box-shadow: 0 1px 2px rgba(0,0,0,0.1);">✅ Approve</button>`;
                 } else if (!c.published && !c.meta_campaign_id) {
@@ -2524,7 +2525,30 @@ function closeAdPreviewModal() {
     if (modal) modal.style.display = 'none';
 }
 
+let editingCampaignDraftId = null;
+
+function validateWelcomeMessage() {
+    const welcomeEl = document.getElementById('camp-welcome-message');
+    const countEl = document.getElementById('camp-welcome-count');
+    const errorEl = document.getElementById('camp-welcome-error');
+    if (!welcomeEl) return true;
+    const len = (welcomeEl.value || '').length;
+    const isOver = len > 300;
+    if (countEl) {
+        countEl.innerText = `${len} / 300`;
+        countEl.style.color = isOver ? '#dc2626' : 'var(--text-secondary)';
+    }
+    welcomeEl.style.borderColor = isOver ? '#dc2626' : 'var(--border-color)';
+    if (errorEl) {
+        errorEl.style.display = isOver ? 'block' : 'none';
+    }
+    return !isOver;
+}
+
 function openNewCampaignModal() {
+    editingCampaignDraftId = null;
+    const saveBtn = document.getElementById('camp-save-draft-btn');
+    if (saveBtn) saveBtn.innerText = '💾 Save Draft';
     document.getElementById('campaign-modal').style.display = 'flex';
     uploadedAdImagePublicUrl = '';
     uploadedAdImageHash = '';
@@ -2539,6 +2563,7 @@ function openNewCampaignModal() {
     if (welcomeEl) welcomeEl.value = 'Hi! Please let us know how we can help you.';
     const prefillEl = document.getElementById('camp-prefilled-message');
     if (prefillEl) prefillEl.value = 'Hello! Can I get more info on this?';
+    validateWelcomeMessage();
     fetchUserGeoLocation();
     
     // Set default start date and time if empty
@@ -2847,7 +2872,146 @@ document.addEventListener('click', (e) => {
 });
 
 function closeCampaignModal() {
+    editingCampaignDraftId = null;
     document.getElementById('campaign-modal').style.display = 'none';
+}
+
+function editCampaignDraft(id) {
+    const draft = Array.isArray(allCampaignsCache)
+        ? allCampaignsCache.find(c => String(c.id || '') === String(id) || String(c.meta_campaign_id || '') === String(id))
+        : null;
+    if (!draft) {
+        alert('Could not find that campaign draft to edit.');
+        return;
+    }
+
+    editingCampaignDraftId = String(draft.id || id);
+    const saveBtn = document.getElementById('camp-save-draft-btn');
+    if (saveBtn) saveBtn.innerText = '💾 Update Draft';
+    document.getElementById('campaign-modal').style.display = 'flex';
+
+    const setVal = (elId, val) => {
+        const el = document.getElementById(elId);
+        if (el) el.value = val ?? '';
+    };
+
+    setVal('camp-name', draft.name || '');
+    setVal('camp-primary-text', draft.primaryText || '');
+    setVal('camp-headline', draft.headline || '');
+    setVal('camp-description', draft.description || '');
+
+    const isVideo = draft.mediaType === 'VIDEO' || Boolean(draft.videoUrl || draft.videoId);
+    uploadedAdMediaType = isVideo ? 'VIDEO' : 'IMAGE';
+    uploadedAdImagePublicUrl = isVideo ? (draft.thumbnailUrl || draft.imageUrl || '') : (draft.imageUrl || '');
+    uploadedAdImageHash = isVideo ? (draft.thumbnailHash || draft.imageHash || '') : (draft.imageHash || '');
+    uploadedAdVideoUrl = isVideo ? (draft.videoUrl || '') : '';
+    uploadedAdVideoId = isVideo ? (draft.videoId || '') : '';
+
+    setVal('camp-image-url', isVideo ? (draft.videoUrl || '') : (draft.imageUrl || ''));
+    const fileInput = document.getElementById('camp-image-file');
+    if (fileInput) fileInput.value = '';
+    const statusEl = document.getElementById('camp-media-upload-status');
+    if (statusEl) {
+        statusEl.innerText = isVideo && uploadedAdVideoUrl
+            ? '🎬 Existing video attached'
+            : (uploadedAdImagePublicUrl ? '🖼️ Existing image attached' : '');
+    }
+
+    const dest = draft.destinationType || 'WHATSAPP';
+    setVal('camp-destination', dest);
+    if (typeof onDestinationChange === 'function') onDestinationChange(dest);
+
+    setVal('camp-whatsapp-number', draft.whatsappPhoneNumber || '');
+    setVal('camp-website-url', draft.websiteUrl || '');
+    setVal('camp-welcome-message', draft.welcomeMessage || 'Hi! Please let us know how we can help you.');
+    setVal('camp-prefilled-message', draft.prefilledMessage || 'Hello! Can I get more info on this?');
+
+    setVal('camp-placements', draft.placements || 'BOTH');
+    setVal('camp-budget', draft.dailyBudget || '500');
+    setVal('camp-age-min', draft.targeting?.age_min || 18);
+    setVal('camp-age-max', draft.targeting?.age_max || 65);
+
+    const genderVal = draft.gender || 'ALL';
+    const genderRadio = document.querySelector(`input[name="camp-gender"][value="${genderVal}"]`);
+    if (genderRadio) genderRadio.checked = true;
+
+    setVal('camp-start-date', draft.startDate || '');
+    setVal('camp-start-time', draft.startTime ? new Date(draft.startTime).toTimeString().slice(0, 5) : '');
+    const durVal = draft.durationType || 'CONTINUOUS';
+    const durRadio = document.querySelector(`input[name="camp-duration-type"][value="${durVal}"]`);
+    if (durRadio) durRadio.checked = true;
+    setVal('camp-end-date', draft.endDate || '');
+    setVal('camp-end-time', draft.endTime ? new Date(draft.endTime).toTimeString().slice(0, 5) : '');
+    const bizHoursEl = document.getElementById('camp-business-hours');
+    if (bizHoursEl) bizHoursEl.checked = Boolean(draft.businessHoursOnly);
+
+    // Restore locations
+    selectedLocations = [];
+    const geo = draft.targeting?.geo_locations || {};
+    const locNames = String(draft.locations || '').split(',').map(s => s.trim()).filter(Boolean);
+    let nameIdx = 0;
+    if (Array.isArray(geo.regions)) {
+        geo.regions.forEach(r => {
+            selectedLocations.push({
+                name: locNames[nameIdx++] || `Region ${r.key}`,
+                type: 'region',
+                key: String(r.key),
+                lat: 20.5937,
+                lon: 78.9629,
+                radiusKm: 40
+            });
+        });
+    }
+    if (Array.isArray(geo.countries)) {
+        geo.countries.forEach(cc => {
+            if (cc === 'IN' && !locNames.length) return;
+            selectedLocations.push({
+                name: locNames[nameIdx++] || String(cc),
+                type: 'country',
+                country_code: String(cc).toUpperCase(),
+                lat: 20.5937,
+                lon: 78.9629,
+                radiusKm: 40
+            });
+        });
+    }
+    if (Array.isArray(geo.custom_locations)) {
+        geo.custom_locations.forEach(cl => {
+            selectedLocations.push({
+                name: locNames[nameIdx++] || `${Number(cl.latitude).toFixed(2)}, ${Number(cl.longitude).toFixed(2)}`,
+                type: 'custom',
+                lat: Number(cl.latitude),
+                lon: Number(cl.longitude),
+                radiusKm: Number(cl.radius) || 40
+            });
+        });
+    }
+    renderLocationChips();
+
+    // Restore detailed targeting
+    selectedInterestsList = [];
+    const flex = Array.isArray(draft.targeting?.flexible_spec) ? draft.targeting.flexible_spec[0] : null;
+    if (flex && typeof flex === 'object') {
+        Object.entries(flex).forEach(([fieldKey, arr]) => {
+            if (Array.isArray(arr)) {
+                arr.forEach(item => {
+                    if (item && item.id && item.name) {
+                        selectedInterestsList.push({
+                            id: String(item.id),
+                            name: String(item.name),
+                            type: fieldKey
+                        });
+                    }
+                });
+            }
+        });
+    }
+    renderSelectedInterests();
+
+    fetchUserGeoLocation();
+    populateWhatsAppNumbers();
+    validateWelcomeMessage();
+    updateAdPreview();
 }
 
 function onDestinationChange(dest) {
@@ -3465,8 +3629,15 @@ async function saveCampaignDraft() {
 
     // Website URL / Direct WhatsApp Link
     const websiteUrl = (document.getElementById('camp-website-url')?.value || '').trim();
-    const welcomeMessage = (document.getElementById('camp-welcome-message')?.value || '').trim();
+    const rawWelcomeMessage = document.getElementById('camp-welcome-message')?.value || '';
+    const welcomeMessage = rawWelcomeMessage.trim();
     const prefilledMessage = (document.getElementById('camp-prefilled-message')?.value || '').trim();
+
+    if (destinationType === 'WHATSAPP' && (!validateWelcomeMessage() || welcomeMessage.length > 300)) {
+        alert('Welcome Message cannot exceed 300 characters (Meta API limit). Please shorten it before saving.');
+        document.getElementById('camp-welcome-message')?.focus();
+        return;
+    }
 
     if (destinationType === 'WEBSITE' && !websiteUrl) {
         alert('Please specify the destination website URL or WhatsApp link.');
@@ -3507,8 +3678,12 @@ async function saveCampaignDraft() {
     };
 
     try {
-        const res = await fetch('/api/ads/campaigns/draft', {
-            method: 'POST',
+        const isEditing = Boolean(editingCampaignDraftId);
+        const endpoint = isEditing
+            ? `/api/ads/campaigns/${encodeURIComponent(editingCampaignDraftId)}`
+            : '/api/ads/campaigns/draft';
+        const res = await fetch(endpoint, {
+            method: isEditing ? 'PUT' : 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(campaignPayload)
         });
@@ -3516,7 +3691,9 @@ async function saveCampaignDraft() {
         if (data.success) {
             closeCampaignModal();
             fetchAdCampaigns();
-            alert('Campaign draft saved successfully! Remember to review and click "Approve" before publishing.');
+            alert(isEditing
+                ? 'Campaign draft updated successfully! Remember to review and click "Approve" before publishing.'
+                : 'Campaign draft saved successfully! Remember to review and click "Approve" before publishing.');
         } else {
             alert('Failed to save draft: ' + data.error);
         }
@@ -5468,6 +5645,8 @@ window.switchCampaignTab = switchCampaignTab;
 window.fetchAdCampaigns = fetchAdCampaigns;
 window.fetchConnectedAccounts = fetchConnectedAccounts;
 window.openNewCampaignModal = openNewCampaignModal;
+window.editCampaignDraft = editCampaignDraft;
+window.validateWelcomeMessage = validateWelcomeMessage;
 window.closeCampaignModal = closeCampaignModal;
 window.approveCampaign = approveCampaign;
 window.deleteCampaignDraft = deleteCampaignDraft;
