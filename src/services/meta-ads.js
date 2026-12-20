@@ -481,7 +481,9 @@ async function createAdCreative(adAccountId, {
   callToActionType = 'WHATSAPP_MESSAGE', // or 'LEARN_MORE', 'SIGN_UP'
   whatsappPhoneNumber,
   websiteUrl,
-  leadGenFormId
+  leadGenFormId,
+  welcomeMessage,
+  prefilledMessage
 }) {
   const token = getMetaAccessToken();
   if (!token) throw new Error('META_ADS_ACCESS_TOKEN missing in .env');
@@ -495,6 +497,28 @@ async function createAdCreative(adAccountId, {
     targetLink = `https://wa.me/${cleanDigits}`;
   } else if (!leadGenFormId) {
     targetLink = websiteUrl || envManager.getEnv('COMPANY_WEBSITE_URL', '');
+  }
+
+  const cleanWelcome = String(welcomeMessage || '').trim();
+  const cleanPrefilled = String(prefilledMessage || '').trim();
+  let pageWelcomeJson = '';
+  if (callToActionType === 'WHATSAPP_MESSAGE' && (cleanWelcome || cleanPrefilled)) {
+    const msgObj = {
+      text: cleanWelcome || 'Hi! Please let us know how we can help you.'
+    };
+    if (cleanPrefilled) {
+      msgObj.autofill_message = { content: cleanPrefilled };
+    }
+    pageWelcomeJson = JSON.stringify({
+      type: 'VISUAL_EDITOR',
+      version: 2,
+      landing_screen_type: 'welcome_message',
+      media_type: 'text',
+      text_format: {
+        customer_action_type: cleanPrefilled ? 'autofill_message' : 'ice_breakers',
+        message: msgObj
+      }
+    });
   }
 
   let objectStorySpec;
@@ -514,6 +538,9 @@ async function createAdCreative(adAccountId, {
       videoData.image_hash = thumbnailHash || imageHash;
     } else if (thumbnailUrl || imageUrl) {
       videoData.image_url = thumbnailUrl || imageUrl;
+    }
+    if (pageWelcomeJson) {
+      videoData.page_welcome_message = pageWelcomeJson;
     }
     objectStorySpec = {
       page_id: pageId,
@@ -537,6 +564,9 @@ async function createAdCreative(adAccountId, {
 
     if (callToActionType === 'WHATSAPP_MESSAGE') {
       linkData.link = targetLink;
+      if (pageWelcomeJson) {
+        linkData.page_welcome_message = pageWelcomeJson;
+      }
     } else if (leadGenFormId) {
       linkData.lead_gen_form_id = leadGenFormId;
     } else {
@@ -560,10 +590,18 @@ async function createAdCreative(adAccountId, {
       params: { access_token: token }
     });
   } catch (err) {
+    const errMsgLower = String(err.response?.data?.error?.message || '').toLowerCase();
     // If Meta rejects instagram_actor_id (IG actor ID vs Graph IG User ID mismatch), fallback to Page-only creative
-    if (payload.object_story_spec.instagram_actor_id && (err.response?.data?.error?.message?.includes('instagram_actor_id') || err.response?.data?.error?.error_subcode === 1359000)) {
+    if (payload.object_story_spec.instagram_actor_id && (errMsgLower.includes('instagram_actor_id') || err.response?.data?.error?.error_subcode === 1359000)) {
       console.warn('[Meta Ads] instagram_actor_id rejected by Meta. Retrying creative with Facebook Page identity...');
       delete payload.object_story_spec.instagram_actor_id;
+      response = await axios.post(`${graphBaseUrl}/${cleanAccountId}/adcreatives`, payload, {
+        params: { access_token: token }
+      });
+    } else if (pageWelcomeJson && (errMsgLower.includes('page_welcome_message') || errMsgLower.includes('welcome_message'))) {
+      console.warn('[Meta Ads] page_welcome_message rejected by Meta. Retrying creative without custom welcome message...');
+      if (payload.object_story_spec.link_data) delete payload.object_story_spec.link_data.page_welcome_message;
+      if (payload.object_story_spec.video_data) delete payload.object_story_spec.video_data.page_welcome_message;
       response = await axios.post(`${graphBaseUrl}/${cleanAccountId}/adcreatives`, payload, {
         params: { access_token: token }
       });

@@ -737,10 +737,16 @@
                             </div>
                         </div>
 
-                        <!-- Live Meta Ad Mockup Preview -->
+                        <!-- Live Meta Ad Mockup Preview (Ad + WhatsApp Destination Switcher) -->
                         <div style="min-width: 0;">
-                            <div style="font-size: 0.8rem; font-weight: 600; margin-bottom: 6px; color: var(--text-secondary);">Live Facebook & Instagram Ad Preview</div>
-                            <div style="border: 1px solid #d1d5db; border-radius: 8px; background: white; color: #111; overflow: hidden; box-shadow: 0 2px 4px rgba(0,0,0,0.05);">
+                            <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 6px;">
+                                <span style="font-size: 0.8rem; font-weight: 600; color: var(--text-secondary);">Ad preview</span>
+                                <div style="display: inline-flex; background: var(--bg-surface); border: 1px solid var(--border-color); border-radius: 6px; padding: 2px; gap: 2px;">
+                                    <button type="button" id="preview-tab-ad" onclick="switchAdPreviewTab('ad')" style="border: none; background: #eff6ff; color: #2563eb; font-size: 0.74rem; font-weight: 700; padding: 3px 10px; border-radius: 4px; cursor: pointer;">Ad</button>
+                                    <button type="button" id="preview-tab-dest" onclick="switchAdPreviewTab('destination')" style="border: none; background: transparent; color: var(--text-secondary); font-size: 0.74rem; font-weight: 700; padding: 3px 10px; border-radius: 4px; cursor: pointer;">Destination</button>
+                                </div>
+                            </div>
+                            <div id="preview-card-ad" style="border: 1px solid #d1d5db; border-radius: 8px; background: white; color: #111; overflow: hidden; box-shadow: 0 2px 4px rgba(0,0,0,0.05);">
                                 <div style="padding: 10px 12px; display: flex; align-items: center; gap: 8px; border-bottom: 1px solid #f3f4f6;">
                                     <div style="width: 32px; height: 32px; border-radius: 50%; background: #3b82f6; color: white; display: flex; align-items: center; justify-content: center; font-weight: bold; font-size: 0.8rem; flex-shrink: 0;">O</div>
                                     <div style="min-width: 0;">
@@ -761,6 +767,7 @@
                                     <button style="background: #25d366; color: white; border: none; padding: 6px 12px; border-radius: 4px; font-weight: 600; font-size: 0.8rem; display: flex; align-items: center; gap: 4px; flex-shrink: 0;">Send Message</button>
                                 </div>
                             </div>
+                            <div id="preview-card-dest" style="display: none;"></div>
                         </div>
                     </div>
                 </div>
@@ -822,6 +829,27 @@
                         </div>
                         <div style="margin-top: 8px; font-size: 0.73rem; color: var(--text-secondary); display: flex; align-items: center; gap: 6px;">
                             <span>💡</span> <span>Include country code (e.g. <strong>+91</strong> for India followed by your 10-digit number).</span>
+                        </div>
+
+                        <!-- Conversations: Welcome Message & Pre-filled Customer Message -->
+                        <div style="margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border-color);">
+                            <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 4px;">
+                                <div style="font-size: 0.84rem; font-weight: 700; color: var(--text-primary); display: flex; align-items: center; gap: 6px;">
+                                    <span>💬</span> Conversations (After User Taps Ad)
+                                </div>
+                                <button type="button" onclick="openWhatsAppDestPreviewModal()" style="background: rgba(37, 211, 102, 0.14); color: #15803d; border: 1px solid rgba(37, 211, 102, 0.4); border-radius: 6px; padding: 4px 10px; font-size: 0.74rem; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; gap: 4px;">👁️ Preview</button>
+                            </div>
+                            <div style="font-size: 0.74rem; color: var(--text-secondary); margin-bottom: 8px;">
+                                Set the greeting and pre-filled message people see when they tap your WhatsApp ad.
+                            </div>
+                            <div style="margin-bottom: 8px;">
+                                <label style="display: block; font-size: 0.75rem; font-weight: 600; color: var(--text-secondary); margin-bottom: 4px;">Welcome Message</label>
+                                <textarea id="camp-welcome-message" rows="2" oninput="updateAdPreview()" style="width: 100%; padding: 8px 10px; border: 1px solid var(--border-color); border-radius: 6px; font-size: 0.85rem; background: var(--bg-primary); color: var(--text-primary); resize: vertical; box-sizing: border-box;">Hi! Please let us know how we can help you.</textarea>
+                            </div>
+                            <div>
+                                <label style="display: block; font-size: 0.75rem; font-weight: 600; color: var(--text-secondary); margin-bottom: 4px;">Pre-filled Customer Message</label>
+                                <input type="text" id="camp-prefilled-message" value="Hello! Can I get more info on this?" oninput="updateAdPreview()" style="width: 100%; padding: 8px 10px; border: 1px solid var(--border-color); border-radius: 6px; font-size: 0.85rem; background: var(--bg-primary); color: var(--text-primary); box-sizing: border-box;">
+                            </div>
                         </div>
                     </div>
 
@@ -2022,7 +2050,18 @@
 
     <!-- SheetJS (xlsx-js-style) for Native Real Excel .xlsx Export with Colors & Formatted Columns -->
     <script src="https://cdn.jsdelivr.net/npm/xlsx-js-style@1.2.0/dist/xlsx.bundle.js"></script>
-    <script src="app.js?v=62"></script>
+    <!-- WhatsApp Destination Preview Modal -->
+    <div id="wa-dest-preview-modal" class="modal-overlay" style="display: none; z-index: 100035;" onclick="if(event.target===this) closeWhatsAppDestPreviewModal()">
+        <div class="modal-content crm-sheet-modal" style="max-width: 390px; width: 94%; text-align: left; align-items: stretch; padding: 0; overflow: hidden;">
+            <div style="display: flex; justify-content: space-between; align-items: center; width: 100%; padding: 0.85rem 1.1rem; border-bottom: 1px solid var(--border-color);">
+                <h3 style="margin: 0; font-size: 0.98rem; color: var(--text-primary);">💬 WhatsApp Destination Preview</h3>
+                <button type="button" onclick="closeWhatsAppDestPreviewModal()" style="background: none; border: none; font-size: 1.2rem; cursor: pointer; color: var(--text-secondary);">✖</button>
+            </div>
+            <div id="wa-dest-preview-modal-body" style="padding: 0.9rem; background: var(--bg-primary);"></div>
+        </div>
+    </div>
+
+    <script src="app.js?v=64"></script>
     <script>
         if ('serviceWorker' in navigator) {
             window.addEventListener('load', () => {

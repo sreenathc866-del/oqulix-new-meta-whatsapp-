@@ -594,7 +594,9 @@ router.post('/campaigns/:id/publish', async (req, res) => {
       callToActionType: c.callToActionType || (c.destinationType === 'WEBSITE' ? 'LEARN_MORE' : 'WHATSAPP_MESSAGE'),
       whatsappPhoneNumber: c.whatsappPhoneNumber || envManager.getEnv('WHATSAPP_PHONE_NUMBER_ID', ''),
       websiteUrl: c.websiteUrl,
-      leadGenFormId: c.leadGenFormId
+      leadGenFormId: c.leadGenFormId,
+      welcomeMessage: c.welcomeMessage || '',
+      prefilledMessage: c.prefilledMessage || ''
     });
 
     // Step 4: Create Meta Ad
@@ -763,7 +765,9 @@ router.get('/campaigns/:id/details', async (req, res) => {
       ageMax: live?.ageMax || stored?.ageMax || null,
       gender: live?.gender || stored?.gender || 'ALL',
       interests: (live?.interests && live.interests.length > 0) ? live.interests : storedInterests,
-      linkUrl: live?.linkUrl || stored?.websiteUrl || ''
+      linkUrl: live?.linkUrl || stored?.websiteUrl || '',
+      welcomeMessage: stored?.welcomeMessage || '',
+      prefilledMessage: stored?.prefilledMessage || ''
     };
 
     res.json({ success: true, details });

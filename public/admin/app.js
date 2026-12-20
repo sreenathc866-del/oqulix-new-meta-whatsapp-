@@ -2466,6 +2466,15 @@ async function openAdPreviewModal(campaignId) {
         const genderLabel = d.gender === 'MEN' ? 'Men' : (d.gender === 'WOMEN' ? 'Women' : 'All');
         const startLabel = d.startTime ? new Date(d.startTime).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : '—';
         const interestsLabel = Array.isArray(d.interests) && d.interests.length > 0 ? d.interests.join(', ') : 'Broad / Advantage+';
+        const welcomeHtml = (d.welcomeMessage || d.prefilledMessage)
+            ? `<div class="ad-detail-cell" style="grid-column: span 2;">
+                    <div class="ad-detail-label">WhatsApp Welcome &amp; Pre-filled Message</div>
+                    <div class="ad-detail-value" style="font-weight: 500; line-height: 1.4;">
+                        ${d.welcomeMessage ? `<div><strong>Welcome:</strong> ${escapeHtmlSafe(d.welcomeMessage)}</div>` : ''}
+                        ${d.prefilledMessage ? `<div style="margin-top:3px;"><strong>Pre-filled:</strong> ${escapeHtmlSafe(d.prefilledMessage)}</div>` : ''}
+                    </div>
+               </div>`
+            : '';
 
         bodyEl.innerHTML = `
             <div class="ad-preview-layout">
@@ -2500,6 +2509,7 @@ async function openAdPreviewModal(campaignId) {
                             <div class="ad-detail-label">Interests</div>
                             <div class="ad-detail-value">${escapeHtmlSafe(interestsLabel)}</div>
                         </div>
+                        ${welcomeHtml}
                     </div>
                 </div>
             </div>
@@ -2525,6 +2535,10 @@ function openNewCampaignModal() {
     if (statusEl) statusEl.innerText = '';
     const fileInput = document.getElementById('camp-image-file');
     if (fileInput) fileInput.value = '';
+    const welcomeEl = document.getElementById('camp-welcome-message');
+    if (welcomeEl) welcomeEl.value = 'Hi! Please let us know how we can help you.';
+    const prefillEl = document.getElementById('camp-prefilled-message');
+    if (prefillEl) prefillEl.value = 'Hello! Can I get more info on this?';
     fetchUserGeoLocation();
     
     // Set default start date and time if empty
@@ -3063,6 +3077,95 @@ function renderAiVariations(variations) {
     });
 }
 
+function buildWhatsAppDestinationPreviewHtml() {
+    const pageName = (connectedPages && connectedPages[0]?.name) || appBrandName || 'Business Account';
+    const welcomeText = (document.getElementById('camp-welcome-message')?.value || '').trim() || 'Hi! Please let us know how we can help you.';
+    const prefilledText = (document.getElementById('camp-prefilled-message')?.value || '').trim() || 'Hello! Can I get more info on this?';
+    const thumbSrc = uploadedAdImagePublicUrl || (document.getElementById('camp-image-url')?.value || '').trim();
+    const thumbHtml = thumbSrc && !isVideoMediaUrl(thumbSrc)
+        ? `<img src="${escapeHtmlSafe(thumbSrc)}" alt="Ad" style="width: 36px; height: 36px; border-radius: 6px; object-fit: cover; flex-shrink: 0; background: #e2e8f0;" onerror="this.style.display='none'">`
+        : `<div style="width: 36px; height: 36px; border-radius: 6px; background: #0f172a; color: #fff; display: flex; align-items: center; justify-content: center; font-size: 0.9rem; flex-shrink: 0;">${isVideoMediaUrl(thumbSrc) ? '🎬' : '🖼️'}</div>`;
+
+    return `
+        <div style="border: 1px solid #d1d5db; border-radius: 12px; overflow: hidden; background: #efeae2; color: #111b21; box-shadow: 0 2px 8px rgba(0,0,0,0.08); font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;">
+            <!-- WhatsApp Top Bar -->
+            <div style="background: #ffffff; padding: 9px 12px; display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid #e5e7eb;">
+                <div style="display: flex; align-items: center; gap: 8px; min-width: 0;">
+                    <span style="font-size: 1rem; color: #111b21;">←</span>
+                    <img src="/icon-192.png?v=4" alt="Logo" style="width: 30px; height: 30px; border-radius: 50%; object-fit: cover; background: #000; flex-shrink: 0;">
+                    <div style="min-width: 0;">
+                        <div style="font-weight: 700; font-size: 0.84rem; color: #111b21; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">${escapeHtmlSafe(pageName)}</div>
+                        <div style="font-size: 0.68rem; color: #667781;">Business account</div>
+                    </div>
+                </div>
+                <div style="display: flex; align-items: center; gap: 10px; font-size: 0.9rem; color: #54656f; flex-shrink: 0;">
+                    <span>📹</span><span>📞</span><span>⋮</span>
+                </div>
+            </div>
+
+            <!-- WhatsApp Chat Body -->
+            <div style="padding: 12px 10px 14px 10px; min-height: 190px; display: flex; flex-direction: column; justify-content: flex-start; background-image: radial-gradient(rgba(0,0,0,0.04) 1px, transparent 1px); background-size: 14px 14px;">
+                <div style="background: #ffffff; border-radius: 10px; padding: 8px; max-width: 88%; box-shadow: 0 1px 2px rgba(0,0,0,0.08);">
+                    <div style="display: flex; align-items: center; gap: 8px; background: #f0f2f5; border-radius: 7px; padding: 6px 8px; margin-bottom: 7px;">
+                        ${thumbHtml}
+                        <div style="min-width: 0;">
+                            <div style="font-weight: 700; font-size: 0.78rem; color: #111b21;">Ad</div>
+                            <div style="font-size: 0.7rem; color: #667781;">View details</div>
+                        </div>
+                    </div>
+                    <div style="font-size: 0.8rem; line-height: 1.42; color: #111b21; white-space: pre-wrap; word-break: break-word;">${escapeHtmlSafe(welcomeText)}</div>
+                    <div style="font-size: 0.66rem; color: #667781; text-align: right; margin-top: 5px;">Automated greeting</div>
+                </div>
+            </div>
+
+            <!-- WhatsApp Input Bar with Pre-filled Message -->
+            <div style="padding: 8px; display: flex; align-items: center; gap: 6px;">
+                <div style="flex: 1; background: #ffffff; border-radius: 20px; padding: 7px 10px; display: flex; align-items: center; gap: 7px; box-shadow: 0 1px 2px rgba(0,0,0,0.08); min-width: 0;">
+                    <span style="font-size: 0.95rem; opacity: 0.6; flex-shrink: 0;">😊</span>
+                    <span style="font-size: 0.78rem; color: #111b21; flex: 1; min-width: 0; line-height: 1.3; word-break: break-word;">${escapeHtmlSafe(prefilledText)}</span>
+                    <span style="font-size: 0.9rem; opacity: 0.6; flex-shrink: 0;">📷</span>
+                </div>
+                <div style="width: 34px; height: 34px; border-radius: 50%; background: #00a884; color: #ffffff; display: flex; align-items: center; justify-content: center; font-size: 0.9rem; flex-shrink: 0; box-shadow: 0 1px 2px rgba(0,0,0,0.15);">➤</div>
+            </div>
+        </div>
+    `;
+}
+
+function switchAdPreviewTab(mode) {
+    const adCard = document.getElementById('preview-card-ad');
+    const destCard = document.getElementById('preview-card-dest');
+    const tabAd = document.getElementById('preview-tab-ad');
+    const tabDest = document.getElementById('preview-tab-dest');
+    const isDest = mode === 'destination';
+
+    if (adCard) adCard.style.display = isDest ? 'none' : 'block';
+    if (destCard) {
+        destCard.style.display = isDest ? 'block' : 'none';
+        if (isDest) destCard.innerHTML = buildWhatsAppDestinationPreviewHtml();
+    }
+    if (tabAd) {
+        tabAd.style.background = isDest ? 'transparent' : '#eff6ff';
+        tabAd.style.color = isDest ? 'var(--text-secondary)' : '#2563eb';
+    }
+    if (tabDest) {
+        tabDest.style.background = isDest ? '#eff6ff' : 'transparent';
+        tabDest.style.color = isDest ? '#2563eb' : 'var(--text-secondary)';
+    }
+}
+
+function openWhatsAppDestPreviewModal() {
+    switchAdPreviewTab('destination');
+    const modal = document.getElementById('wa-dest-preview-modal');
+    const body = document.getElementById('wa-dest-preview-modal-body');
+    if (body) body.innerHTML = buildWhatsAppDestinationPreviewHtml();
+    if (modal) modal.style.display = 'flex';
+}
+
+function closeWhatsAppDestPreviewModal() {
+    const modal = document.getElementById('wa-dest-preview-modal');
+    if (modal) modal.style.display = 'none';
+}
+
 function updateAdPreview() {
     const primaryText = document.getElementById('camp-primary-text').value || 'Transform your clinic with state-of-the-art VR rehabilitation.';
     const headline = document.getElementById('camp-headline').value || `Chat with ${appBrandName}`;
@@ -3085,6 +3188,11 @@ function updateAdPreview() {
         imgBox.innerHTML = `<img src="${escapeHtmlSafe(mediaSrc)}" style="width: 100%; height: 100%; object-fit: cover;" onerror="this.onerror=null; this.parentElement.innerHTML='<span style=\\'color:#9ca3af;font-size:0.85rem;\\'>Image loading failed</span>';" />`;
     } else {
         imgBox.innerHTML = `<span style="color: #9ca3af; font-size: 0.85rem;">Ad Creative Media</span>`;
+    }
+
+    const destCard = document.getElementById('preview-card-dest');
+    if (destCard && destCard.style.display !== 'none') {
+        destCard.innerHTML = buildWhatsAppDestinationPreviewHtml();
     }
 }
 
@@ -3307,6 +3415,8 @@ async function saveCampaignDraft() {
 
     // Website URL / Direct WhatsApp Link
     const websiteUrl = (document.getElementById('camp-website-url')?.value || '').trim();
+    const welcomeMessage = (document.getElementById('camp-welcome-message')?.value || '').trim();
+    const prefilledMessage = (document.getElementById('camp-prefilled-message')?.value || '').trim();
 
     if (destinationType === 'WEBSITE' && !websiteUrl) {
         alert('Please specify the destination website URL or WhatsApp link.');
@@ -3328,6 +3438,8 @@ async function saveCampaignDraft() {
         destinationType,
         whatsappPhoneNumber: cleanWaNumber,
         websiteUrl: websiteUrl,
+        welcomeMessage,
+        prefilledMessage,
         placements,
         dailyBudget,
         startDate: startDateVal,
@@ -6126,6 +6238,9 @@ window.markFollowupDone = markFollowupDone;
 window.openAdPreviewModal = openAdPreviewModal;
 window.viewCampaignDetails = openAdPreviewModal;
 window.closeAdPreviewModal = closeAdPreviewModal;
+window.switchAdPreviewTab = switchAdPreviewTab;
+window.openWhatsAppDestPreviewModal = openWhatsAppDestPreviewModal;
+window.closeWhatsAppDestPreviewModal = closeWhatsAppDestPreviewModal;
 window.toggleGeoRegionPriority = toggleGeoRegionPriority;
 window.pinCurrentLocation = pinCurrentLocation;
 window.isLeadDealWon = isLeadDealWon;
