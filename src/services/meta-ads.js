@@ -749,9 +749,106 @@ async function getCampaignDetails(campaignId) {
     stopTime: mc.stop_time || firstAdSet?.end_time || '',
     adName: firstAd?.name || '',
     adSetName: firstAdSet?.name || '',
+    adSetId: firstAdSet?.id || '',
+    adId: firstAd?.id || '',
+    pageId: firstAd?.creative?.object_story_spec?.page_id || '',
+    rawTargeting: firstAdSet?.targeting || null,
     ...creativeDetails,
     ...targetingSummary,
     source: 'META_LIVE'
+  };
+}
+
+/**
+ * Update an already-published Meta Campaign (Name, AdSet Budget/Targeting/EndTime, and Ad Creative).
+ * Note: Meta locks Campaign Objective and Destination Type after creation.
+ */
+async function updateLiveCampaign(campaignId, updates = {}) {
+  const token = getMetaAccessToken();
+  if (!token) throw new Error('META_ADS_ACCESS_TOKEN missing in .env');
+  if (!campaignId) throw new Error('campaignId is required');
+  const graphBaseUrl = getGraphBaseUrl();
+
+  const inspectRes = await axios.get(`${graphBaseUrl}/${campaignId}`, {
+    params: {
+      fields: 'id,name,objective,adsets.limit(5){id,name,daily_budget,destination_type},ads.limit(5){id,name,creative{id,object_story_spec}}',
+      access_token: token
+    }
+  });
+  const mc = inspectRes.data || {};
+  const firstAdSet = mc.adsets?.data?.[0] || null;
+  const firstAd = mc.ads?.data?.[0] || null;
+
+  if (updates.name && String(updates.name).trim()) {
+    await axios.post(
+      `${graphBaseUrl}/${campaignId}`,
+      { name: String(updates.name).trim() },
+      { params: { access_token: token } }
+    );
+  }
+
+  if (firstAdSet?.id) {
+    const adSetPayload = {};
+    if (updates.dailyBudget && Number(updates.dailyBudget) > 0) {
+      adSetPayload.daily_budget = Math.round(Number(updates.dailyBudget) * 100);
+    }
+    if (updates.targeting && typeof updates.targeting === 'object') {
+      adSetPayload.targeting = updates.targeting;
+    }
+    if (updates.endTime) {
+      adSetPayload.end_time = updates.endTime;
+    }
+    if (Object.keys(adSetPayload).length > 0) {
+      await axios.post(`${graphBaseUrl}/${firstAdSet.id}`, adSetPayload, {
+        params: { access_token: token }
+      });
+    }
+  }
+
+  let newCreativeId = null;
+  if (firstAd?.id && (updates.primaryText !== undefined || updates.headline !== undefined || updates.imageUrl || updates.videoId || updates.welcomeMessage !== undefined)) {
+    const existingOss = firstAd.creative?.object_story_spec || {};
+    const pageId = updates.pageId || existingOss.page_id;
+    const adAccountId = updates.adAccountId || getConfiguredAdAccountId();
+
+    if (pageId && adAccountId) {
+      const destType = updates.destinationType || firstAdSet?.destination_type || 'WHATSAPP';
+      const ctaType = destType === 'WHATSAPP' ? 'WHATSAPP_MESSAGE' : (destType === 'WEBSITE' ? 'LEARN_MORE' : 'WHATSAPP_MESSAGE');
+
+      const creative = await createAdCreative(adAccountId, {
+        name: `${updates.name || mc.name || 'Campaign'} - Creative (Updated)`,
+        pageId,
+        instagramActorId: updates.instagramActorId || existingOss.instagram_actor_id || null,
+        mediaType: updates.mediaType || (updates.videoId ? 'VIDEO' : 'IMAGE'),
+        imageHash: updates.imageHash || undefined,
+        imageUrl: updates.imageUrl || undefined,
+        videoId: updates.videoId || undefined,
+        thumbnailHash: updates.thumbnailHash || undefined,
+        thumbnailUrl: updates.thumbnailUrl || undefined,
+        headline: updates.headline || '',
+        primaryText: updates.primaryText || '',
+        description: updates.description || '',
+        callToActionType: ctaType,
+        whatsappPhoneNumber: updates.whatsappPhoneNumber || '',
+        websiteUrl: updates.websiteUrl || '',
+        welcomeMessage: updates.welcomeMessage || '',
+        prefilledMessage: updates.prefilledMessage || ''
+      });
+      newCreativeId = creative.id;
+
+      await axios.post(
+        `${graphBaseUrl}/${firstAd.id}`,
+        { creative: { creative_id: newCreativeId } },
+        { params: { access_token: token } }
+      );
+    }
+  }
+
+  return {
+    campaignId,
+    adSetId: firstAdSet?.id || null,
+    adId: firstAd?.id || null,
+    newCreativeId
   };
 }
 
@@ -849,6 +946,7 @@ module.exports = {
   createAdSet,
   createAdCreative,
   createAd,
+  updateLiveCampaign,
   updateCampaignStatus,
   getCampaignInsights,
   getLeadDetails,

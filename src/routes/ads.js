@@ -512,6 +512,7 @@ router.post('/campaigns/:id/approve', async (req, res) => {
  * 7. Publish Campaign to Meta Marketing API
  */
 router.post('/campaigns/:id/publish', async (req, res) => {
+  let createdMetaCampaignId = null;
   try {
     const { id } = req.params;
     const campDoc = await db.collection('ad_campaigns').doc(id).get();
@@ -523,6 +524,10 @@ router.post('/campaigns/:id/publish', async (req, res) => {
       return res.status(400).json({
         error: 'Manual approval required before publishing campaign to Meta. Please review and approve.'
       });
+    }
+
+    if (c.published && c.meta_campaign_id) {
+      return res.status(400).json({ error: 'This campaign is already published to Meta.' });
     }
 
     if (!c.adAccountId || !c.pageId) {
@@ -556,6 +561,7 @@ router.post('/campaigns/:id/publish', async (req, res) => {
       objective: metaObjective,
       status: 'PAUSED'
     });
+    createdMetaCampaignId = metaCamp?.id || null;
 
     // Step 2: Create Meta Ad Set
     const dailyBudgetCents = Math.round(Number(c.dailyBudget || 500) * 100);
@@ -639,6 +645,16 @@ router.post('/campaigns/:id/publish', async (req, res) => {
       metaAdId: metaAd.id
     });
   } catch (err) {
+    // Roll back orphan Meta campaign if AdSet/Creative/Ad creation failed
+    if (createdMetaCampaignId) {
+      const token = metaAdsService.getMetaAccessToken();
+      if (token) {
+        await axios.delete(`${metaAdsService.getGraphBaseUrl()}/${createdMetaCampaignId}`, {
+          params: { access_token: token }
+        }).catch(() => {});
+      }
+      invalidateAdsCache();
+    }
     const metaErr = err.response?.data?.error;
     const errorDetails = metaErr?.error_user_msg || metaErr?.message || err.message;
     console.error('Meta Publish Error:', metaErr || err.message);
@@ -649,6 +665,46 @@ router.post('/campaigns/:id/publish', async (req, res) => {
       details: JSON.stringify(metaErr || {}, null, 2)
     }).catch(() => {});
     res.status(500).json({ error: errorDetails });
+  }
+});
+
+/**
+ * 7b. Update an already-published Live Meta Campaign
+ */
+router.put('/campaigns/:id/live', async (req, res) => {
+  try {
+    const { id } = req.params;
+    const result = await metaAdsService.updateLiveCampaign(id, req.body || {});
+
+    try {
+      const snap = await db.collection('ad_campaigns').where('meta_campaign_id', '==', id).limit(1).get();
+      if (!snap.empty) {
+        await snap.docs[0].ref.update({
+          ...req.body,
+          updated_at: new Date().toISOString()
+        });
+      }
+    } catch (syncErr) {
+      console.warn('[Meta Ads] Firestore sync warning after live update:', syncErr.message);
+    }
+
+    invalidateAdsCache();
+    res.json({ success: true, ...result });
+  } catch (err) {
+    // Roll back orphan Meta campaign if AdSet/Creative/Ad creation failed
+    if (createdMetaCampaignId) {
+      const token = metaAdsService.getMetaAccessToken();
+      if (token) {
+        await axios.delete(`${metaAdsService.getGraphBaseUrl()}/${createdMetaCampaignId}`, {
+          params: { access_token: token }
+        }).catch(() => {});
+      }
+      invalidateAdsCache();
+    }
+    const metaErr = err.response?.data?.error;
+    const msg = metaErr?.error_user_msg || metaErr?.message || err.message;
+    console.error('Meta Live Campaign Update Error:', err.response?.data || err.message);
+    res.status(400).json({ error: msg });
   }
 });
 

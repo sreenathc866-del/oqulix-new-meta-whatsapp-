@@ -718,16 +718,28 @@
                     <div class="camp-two-col" style="display: grid; grid-template-columns: 1fr 1fr; gap: 1.25rem;">
                         <div>
                             <div style="margin-bottom: 0.75rem;">
-                                <label style="display: block; font-size: 0.8rem; font-weight: 600; margin-bottom: 4px;">Primary Text</label>
-                                <textarea id="camp-primary-text" rows="3" placeholder="Primary text shown above ad..." style="width: 100%; padding: 8px 12px; border: 1px solid var(--border-color); border-radius: 6px;" oninput="updateAdPreview()"></textarea>
+                                <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 4px;">
+                                    <label style="display: block; font-size: 0.8rem; font-weight: 600; margin: 0;">Primary Text</label>
+                                    <span id="camp-primary-count" style="font-size: 0.72rem; font-weight: 700; color: var(--text-secondary);">0 / 2200</span>
+                                </div>
+                                <textarea id="camp-primary-text" rows="3" placeholder="Primary text shown above ad..." style="width: 100%; padding: 8px 12px; border: 1px solid var(--border-color); border-radius: 6px;" oninput="validateCampaignCreativeFields(); updateAdPreview();"></textarea>
+                                <div id="camp-primary-error" style="display: none; font-size: 0.74rem; color: #d97706; font-weight: 600; margin-top: 4px;"></div>
                             </div>
                             <div style="margin-bottom: 0.75rem;">
-                                <label style="display: block; font-size: 0.8rem; font-weight: 600; margin-bottom: 4px;">Headline</label>
-                                <input type="text" id="camp-headline" placeholder="Short catchphrase..." style="width: 100%; padding: 8px 12px; border: 1px solid var(--border-color); border-radius: 6px;" oninput="updateAdPreview()">
+                                <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 4px;">
+                                    <label style="display: block; font-size: 0.8rem; font-weight: 600; margin: 0;">Headline</label>
+                                    <span id="camp-headline-count" style="font-size: 0.72rem; font-weight: 700; color: var(--text-secondary);">0 / 40</span>
+                                </div>
+                                <input type="text" id="camp-headline" placeholder="Short catchphrase..." style="width: 100%; padding: 8px 12px; border: 1px solid var(--border-color); border-radius: 6px;" oninput="validateCampaignCreativeFields(); updateAdPreview();">
+                                <div id="camp-headline-error" style="display: none; font-size: 0.74rem; color: #dc2626; font-weight: 600; margin-top: 4px;"></div>
                             </div>
                             <div style="margin-bottom: 0.75rem;">
-                                <label style="display: block; font-size: 0.8rem; font-weight: 600; margin-bottom: 4px;">Description / Subtitle</label>
-                                <input type="text" id="camp-description" style="width: 100%; padding: 8px 12px; border: 1px solid var(--border-color); border-radius: 6px;" oninput="updateAdPreview()">
+                                <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 4px;">
+                                    <label style="display: block; font-size: 0.8rem; font-weight: 600; margin: 0;">Description / Subtitle</label>
+                                    <span id="camp-description-count" style="font-size: 0.72rem; font-weight: 700; color: var(--text-secondary);">0 / 30</span>
+                                </div>
+                                <input type="text" id="camp-description" style="width: 100%; padding: 8px 12px; border: 1px solid var(--border-color); border-radius: 6px;" oninput="validateCampaignCreativeFields(); updateAdPreview();">
+                                <div id="camp-description-error" style="display: none; font-size: 0.74rem; color: #dc2626; font-weight: 600; margin-top: 4px;"></div>
                             </div>
                             <div style="margin-bottom: 0.75rem;">
                                 <label style="display: block; font-size: 0.8rem; font-weight: 600; margin-bottom: 4px;">Ad Media — Image or Video (MP4 / MOV)</label>
@@ -851,8 +863,12 @@
                                 <div id="camp-welcome-error" style="display: none; font-size: 0.74rem; color: #dc2626; font-weight: 600; margin-top: 4px;">⚠️ Welcome message cannot exceed 300 characters (Meta API limit).</div>
                             </div>
                             <div>
-                                <label style="display: block; font-size: 0.75rem; font-weight: 600; color: var(--text-secondary); margin-bottom: 4px;">Pre-filled Customer Message</label>
-                                <input type="text" id="camp-prefilled-message" value="Hello! Can I get more info on this?" oninput="updateAdPreview()" style="width: 100%; padding: 8px 10px; border: 1px solid var(--border-color); border-radius: 6px; font-size: 0.85rem; background: var(--bg-primary); color: var(--text-primary); box-sizing: border-box;">
+                                <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 4px;">
+                                    <label style="display: block; font-size: 0.75rem; font-weight: 600; color: var(--text-secondary); margin: 0;">Pre-filled Customer Message</label>
+                                    <span id="camp-prefilled-count" style="font-size: 0.72rem; font-weight: 700; color: var(--text-secondary);">37 / 300</span>
+                                </div>
+                                <input type="text" id="camp-prefilled-message" value="Hello! Can I get more info on this?" oninput="validateWelcomeMessage(); updateAdPreview();" style="width: 100%; padding: 8px 10px; border: 1px solid var(--border-color); border-radius: 6px; font-size: 0.85rem; background: var(--bg-primary); color: var(--text-primary); box-sizing: border-box;">
+                                <div id="camp-prefilled-error" style="display: none; font-size: 0.74rem; color: #dc2626; font-weight: 600; margin-top: 4px;">⚠️ Pre-filled message cannot exceed 300 characters.</div>
                             </div>
                         </div>
                     </div>
@@ -978,6 +994,7 @@
                         <div id="budget-min-info" style="margin-top: 8px; font-size: 0.75rem; color: #6b7280; display: flex; align-items: center; gap: 4px;">
                             ℹ️ ₹94.00 is Meta's minimum daily budget for your ad account.
                         </div>
+                        <div id="camp-budget-error" style="display: none; font-size: 0.76rem; color: #dc2626; font-weight: 600; margin-top: 6px;"></div>
 
                         <!-- Meta Payment Summary with Estimated GST breakdown -->
                         <div style="margin-top: 1rem; padding: 12px; background: var(--bg-primary); border: 1px solid var(--border-color); border-radius: 6px;">
@@ -1030,16 +1047,17 @@
                                     <label style="font-size: 0.7rem; color: var(--text-secondary);">Min Age</label>
                                     <input type="number" id="camp-age-min" value="21" min="18" max="65" 
                                            style="width: 100%; padding: 6px 10px; border: 1px solid var(--border-color); border-radius: 6px;"
-                                           oninput="document.getElementById('age-min-display').innerText = this.value;">
+                                           oninput="document.getElementById('age-min-display').innerText = this.value; validateAgeRange();">
                                 </div>
                                 <span style="margin-top: 14px; font-weight: bold; color: var(--text-secondary);">-</span>
                                 <div style="flex: 1;">
                                     <label style="font-size: 0.7rem; color: var(--text-secondary);">Max Age</label>
                                     <input type="number" id="camp-age-max" value="65" min="18" max="65" 
                                            style="width: 100%; padding: 6px 10px; border: 1px solid var(--border-color); border-radius: 6px;"
-                                           oninput="document.getElementById('age-max-display').innerText = this.value == 65 ? '65+' : this.value;">
+                                           oninput="document.getElementById('age-max-display').innerText = this.value == 65 ? '65+' : this.value; validateAgeRange();">
                                 </div>
                             </div>
+                            <div id="camp-age-error" style="display: none; font-size: 0.74rem; color: #dc2626; font-weight: 600; margin-top: 4px;"></div>
                         </div>
 
                         <!-- Locations with Live Meta Autocomplete, Region Priority & Interactive Radius Map -->
@@ -1075,6 +1093,7 @@
 
                             <!-- Selected Locations Badges -->
                             <div id="selected-locations-container" style="display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px;"></div>
+                            <div id="camp-location-error" style="display: none; font-size: 0.76rem; color: #dc2626; font-weight: 600; background: rgba(220, 38, 38, 0.08); border: 1px solid rgba(220, 38, 38, 0.35); border-radius: 6px; padding: 6px 10px; margin-bottom: 8px;"></div>
                             <div id="no-location-msg" style="font-size: 0.8rem; color: var(--text-secondary); padding: 4px 0;">
                                 ℹ️ No specific location selected yet (defaults to all India). Search for any state, city, town, or country above.
                             </div>
@@ -1121,6 +1140,10 @@
                     </div>
                 </div>
 
+                <div id="camp-live-edit-banner" style="display: none; background: rgba(37, 99, 235, 0.1); border: 1px solid rgba(37, 99, 235, 0.35); color: #1d4ed8; border-radius: 8px; padding: 8px 12px; font-size: 0.78rem; font-weight: 600; margin-bottom: 10px;">
+                    📡 Editing Live Meta Campaign — Campaign Objective &amp; Destination are locked by Meta. Name, Daily Budget, Targeting, Schedule End &amp; Ad Creative can be updated.
+                </div>
+                <div id="camp-form-error-banner" style="display: none; background: rgba(220, 38, 38, 0.1); border: 1px solid rgba(220, 38, 38, 0.4); color: #b91c1c; border-radius: 8px; padding: 8px 12px; font-size: 0.8rem; font-weight: 700; margin-bottom: 10px;"></div>
                 <!-- Actions: Save Draft vs Approval Warning -->
                 <div class="campaign-modal-footer" style="border-top: 1px solid var(--border-color); padding-top: 1rem; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
                     <div style="font-size: 0.8rem; color: #f59e0b; display: flex; align-items: center; gap: 6px; flex: 1 1 240px;">
@@ -2073,7 +2096,7 @@
         </div>
     </div>
 
-    <script src="app.js?v=67"></script>
+    <script src="app.js?v=69"></script>
     <script>
         if ('serviceWorker' in navigator) {
             window.addEventListener('load', () => {
