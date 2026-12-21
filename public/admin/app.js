@@ -2232,8 +2232,23 @@ function renderCampaignsTable() {
             const displayBudget = Number(rawBudget) > 0 ? `₹${rawBudget}/day` : (rawBudget === 0 || rawBudget === '0' ? 'Account Budget' : `₹${rawBudget}/day`);
             const displayName = c.name || 'Untitled Campaign';
             const displayId = c.meta_campaign_id || c.id || 'N/A';
-            const displayDest = c.destinationType || 'WHATSAPP';
-            const friendlyDest = displayDest === 'OUTCOME_ENGAGEMENT' ? 'Meta Engagement' : (displayDest === 'OUTCOME_LEADS' ? 'Meta Leads' : (displayDest === 'WHATSAPP' ? 'WhatsApp Direct' : displayDest));
+            const displayDest = c.destinationType || c.objective || 'WHATSAPP';
+            const destLabelMap = {
+                WHATSAPP: 'WhatsApp Direct',
+                AWARENESS: 'Awareness',
+                OUTCOME_AWARENESS: 'Awareness',
+                WEBSITE: 'Traffic',
+                OUTCOME_TRAFFIC: 'Traffic',
+                ENGAGEMENT: 'Engagement',
+                OUTCOME_ENGAGEMENT: 'Meta Engagement',
+                LEAD_GENERATION: 'Leads',
+                OUTCOME_LEADS: 'Meta Leads',
+                APP_PROMOTION: 'App Promotion',
+                OUTCOME_APP_PROMOTION: 'App Promotion',
+                SALES: 'Sales',
+                OUTCOME_SALES: 'Sales'
+            };
+            const friendlyDest = destLabelMap[displayDest] || displayDest;
 
             const typeBadge = isDraft
                 ? `<span class="campaign-draft-badge">📝 LOCAL DRAFT</span>`
@@ -2442,24 +2457,30 @@ async function openAdPreviewModal(campaignId) {
 
         const videoPlayUrl = d.videoUrl || (d.fallbackAds && d.fallbackAds[0]?.videoUrl) || '';
         const isVideo = Boolean(d.isVideo || (d.fallbackAds && d.fallbackAds[0]?.isVideo) || isVideoMediaUrl(videoPlayUrl));
-        const posterHtml = isVideo && videoPlayUrl
-            ? `<div class="ad-preview-poster-wrap"><video src="${escapeHtmlSafe(videoPlayUrl)}" ${d.posterUrl ? `poster="${escapeHtmlSafe(d.posterUrl)}"` : ''} controls playsinline style="width:100%;max-height:360px;background:#0f172a;display:block;"></video></div>`
-            : (d.posterUrl
-                ? `<div class="ad-preview-poster-wrap"><img src="${escapeHtmlSafe(d.posterUrl)}" alt="Ad Poster" onerror="this.parentElement.innerHTML='<div style=\\'padding:2.5rem 1rem;color:var(--text-secondary);font-size:0.86rem;\\'>Poster preview unavailable</div>'"></div>`
-                : `<div class="ad-preview-poster-wrap" style="padding: 2.5rem 1rem; color: var(--text-secondary); font-size: 0.86rem;">No ad poster image attached to this campaign yet.</div>`);
-
         const ctaLabel = d.callToActionType ? String(d.callToActionType).replace(/_/g, ' ') : '';
-        const ctaBadge = ctaLabel
-            ? `<span style="display: inline-block; margin-top: 8px; background: #25d366; color: #ffffff; font-size: 0.72rem; font-weight: 800; padding: 4px 10px; border-radius: 6px; letter-spacing: 0.03em;">${escapeHtmlSafe(ctaLabel)}</span>`
-            : '';
+        modalAdPreviewState = {
+            brandName: (typeof appBrandName !== 'undefined' && appBrandName) ? appBrandName : 'Your Brand',
+            primaryText: d.primaryText || '',
+            headline: d.headline || d.name || '',
+            description: d.description || '',
+            mediaUrl: isVideo && videoPlayUrl ? videoPlayUrl : (d.posterUrl || ''),
+            posterUrl: d.posterUrl || '',
+            isVideo: isVideo && Boolean(videoPlayUrl),
+            ctaLabel: ctaLabel || 'Learn More',
+            advantageMusic: Boolean(d.advantageMusic)
+        };
+        activeModalPlacement = 'fb_feed';
 
-        const copyBlock = (d.primaryText || d.headline || ctaBadge)
-            ? `<div style="margin-top: 10px; background: var(--bg-primary); border: 1px solid var(--border-color); border-radius: 8px; padding: 10px 12px;">
-                    ${d.headline ? `<div style="font-weight: 800; font-size: 0.92rem; color: var(--text-primary); margin-bottom: 4px;">${escapeHtmlSafe(d.headline)}</div>` : ''}
-                    ${d.primaryText ? `<div style="font-size: 0.82rem; color: var(--text-secondary); line-height: 1.45; white-space: pre-wrap;">${escapeHtmlSafe(d.primaryText)}</div>` : ''}
-                    ${ctaBadge}
-               </div>`
-            : '';
+        const modalPlacementBar = `
+            <div id="modal-placement-bar" style="display:flex;gap:4px;flex-wrap:wrap;margin-bottom:8px;">
+                <button type="button" class="modal-place-pill" data-place="fb_feed" onclick="switchModalAdPlacement('fb_feed')" style="border:1px solid #2563eb;background:#eff6ff;color:#2563eb;font-size:0.72rem;font-weight:700;padding:4px 9px;border-radius:999px;cursor:pointer;">FB Feed</button>
+                <button type="button" class="modal-place-pill" data-place="ig_feed" onclick="switchModalAdPlacement('ig_feed')" style="border:1px solid var(--border-color);background:var(--bg-surface);color:var(--text-secondary);font-size:0.72rem;font-weight:700;padding:4px 9px;border-radius:999px;cursor:pointer;">IG Feed</button>
+                <button type="button" class="modal-place-pill" data-place="stories" onclick="switchModalAdPlacement('stories')" style="border:1px solid var(--border-color);background:var(--bg-surface);color:var(--text-secondary);font-size:0.72rem;font-weight:700;padding:4px 9px;border-radius:999px;cursor:pointer;">Stories</button>
+                <button type="button" class="modal-place-pill" data-place="reels" onclick="switchModalAdPlacement('reels')" style="border:1px solid var(--border-color);background:var(--bg-surface);color:var(--text-secondary);font-size:0.72rem;font-weight:700;padding:4px 9px;border-radius:999px;cursor:pointer;">Reels</button>
+            </div>
+        `;
+        const posterHtml = buildPlacementPreviewCardHtml({ ...modalAdPreviewState, placement: 'fb_feed' });
+        const copyBlock = '';
 
         const objectiveLabel = d.objective ? String(d.objective).replace(/^OUTCOME_/, '').replace(/_/g, ' ') : '—';
         const budgetLabel = Number(d.dailyBudget) > 0 ? `₹${d.dailyBudget}/day` : 'Account / Not Set';
@@ -2481,7 +2502,8 @@ async function openAdPreviewModal(campaignId) {
         bodyEl.innerHTML = `
             <div class="ad-preview-layout">
                 <div>
-                    ${posterHtml}
+                    ${modalPlacementBar}
+                    <div id="modal-placement-preview-slot">${posterHtml}</div>
                     ${copyBlock}
                 </div>
                 <div>
@@ -2765,6 +2787,10 @@ function openNewCampaignModal() {
     if (statusEl) statusEl.innerText = '';
     const fileInput = document.getElementById('camp-image-file');
     if (fileInput) fileInput.value = '';
+    activeAdPlacement = 'fb_feed';
+    switchAdPlacementPreview('fb_feed');
+    const musicEl = document.getElementById('camp-advantage-music');
+    if (musicEl) musicEl.checked = false;
     const welcomeEl = document.getElementById('camp-welcome-message');
     if (welcomeEl) welcomeEl.value = 'Hi! Please let us know how we can help you.';
     const prefillEl = document.getElementById('camp-prefilled-message');
@@ -3141,6 +3167,7 @@ async function editLiveCampaign(id) {
             destEl.disabled = true;
         }
         if (typeof onDestinationChange === 'function') onDestinationChange(dest);
+        setVal('camp-whatsapp-number', d.whatsappPhoneNumber || '');
         setVal('camp-website-url', d.linkUrl || '');
         setVal('camp-welcome-message', d.welcomeMessage || 'Hi! Please let us know how we can help you.');
         setVal('camp-prefilled-message', d.prefilledMessage || 'Hello! Can I get more info on this?');
@@ -3273,6 +3300,8 @@ function editCampaignDraft(id) {
     setVal('camp-image-url', isVideo ? (draft.videoUrl || '') : (draft.imageUrl || ''));
     const fileInput = document.getElementById('camp-image-file');
     if (fileInput) fileInput.value = '';
+    activeAdPlacement = 'fb_feed';
+    switchAdPlacementPreview('fb_feed');
     const statusEl = document.getElementById('camp-media-upload-status');
     if (statusEl) {
         statusEl.innerText = isVideo && uploadedAdVideoUrl
@@ -3283,6 +3312,8 @@ function editCampaignDraft(id) {
     const dest = draft.destinationType || 'WHATSAPP';
     setVal('camp-destination', dest);
     if (typeof onDestinationChange === 'function') onDestinationChange(dest);
+    const musicEl = document.getElementById('camp-advantage-music');
+    if (musicEl) musicEl.checked = Boolean(draft.advantageMusic);
 
     setVal('camp-whatsapp-number', draft.whatsappPhoneNumber || '');
     setVal('camp-website-url', draft.websiteUrl || '');
@@ -3393,15 +3424,31 @@ function editCampaignDraft(id) {
     updateAdPreview();
 }
 
+function getObjectiveConfig(dest) {
+    const map = {
+        WHATSAPP: { metaObjective: 'OUTCOME_ENGAGEMENT', ctaType: 'WHATSAPP_MESSAGE', ctaLabel: 'Send Message', needsWa: true, needsWeb: false, destLabel: 'wa.me • WhatsApp' },
+        AWARENESS: { metaObjective: 'OUTCOME_AWARENESS', ctaType: 'LEARN_MORE', ctaLabel: 'Learn More', needsWa: false, needsWeb: true, destLabel: 'Brand Awareness' },
+        WEBSITE: { metaObjective: 'OUTCOME_TRAFFIC', ctaType: 'LEARN_MORE', ctaLabel: 'Learn More', needsWa: false, needsWeb: true, destLabel: 'Website / Traffic' },
+        ENGAGEMENT: { metaObjective: 'OUTCOME_ENGAGEMENT', ctaType: 'LEARN_MORE', ctaLabel: 'Learn More', needsWa: false, needsWeb: false, destLabel: 'Post Engagement' },
+        LEAD_GENERATION: { metaObjective: 'OUTCOME_LEADS', ctaType: 'SIGN_UP', ctaLabel: 'Sign Up', needsWa: false, needsWeb: false, destLabel: 'Meta Instant Form' },
+        APP_PROMOTION: { metaObjective: 'OUTCOME_APP_PROMOTION', ctaType: 'INSTALL_MOBILE_APP', ctaLabel: 'Install Now', needsWa: false, needsWeb: true, destLabel: 'App Store / Play Store' },
+        SALES: { metaObjective: 'OUTCOME_SALES', ctaType: 'SHOP_NOW', ctaLabel: 'Shop Now', needsWa: false, needsWeb: true, destLabel: 'Store / Checkout URL' }
+    };
+    return map[dest] || map.WHATSAPP;
+}
+
 function onDestinationChange(dest) {
     const waConfig = document.getElementById('whatsapp-number-config');
     const webConfig = document.getElementById('website-url-config');
+    const cfg = getObjectiveConfig(dest);
 
-    if (waConfig) {
-        waConfig.style.display = (dest === 'WHATSAPP') ? 'block' : 'none';
-    }
-    if (webConfig) {
-        webConfig.style.display = (dest === 'WEBSITE') ? 'block' : 'none';
+    if (waConfig) waConfig.style.display = cfg.needsWa ? 'block' : 'none';
+    if (webConfig) webConfig.style.display = cfg.needsWeb ? 'block' : 'none';
+
+    const ctaBtn = document.getElementById('preview-cta-btn');
+    if (ctaBtn) {
+        ctaBtn.innerText = cfg.ctaLabel;
+        ctaBtn.style.background = dest === 'WHATSAPP' ? '#25d366' : '#2563eb';
     }
 
     const destLabel = document.getElementById('preview-destination-label');
@@ -3409,22 +3456,23 @@ function onDestinationChange(dest) {
         if (dest === 'WHATSAPP') {
             const num = (document.getElementById('camp-whatsapp-number')?.value || '').trim();
             destLabel.innerText = num ? `wa.me/${num} • WhatsApp` : 'wa.me • WhatsApp';
-        } else if (dest === 'LEAD_GENERATION') {
-            destLabel.innerText = 'Meta Instant Form';
-        } else {
+        } else if (cfg.needsWeb) {
             const webUrl = (document.getElementById('camp-website-url')?.value || '').trim();
             if (webUrl.includes('wa.me')) {
                 destLabel.innerText = 'wa.me • WhatsApp (Direct Link)';
             } else {
                 try {
                     const host = new URL(webUrl).hostname;
-                    destLabel.innerText = `${host} • Website`;
+                    destLabel.innerText = `${host} • ${cfg.destLabel}`;
                 } catch {
-                    destLabel.innerText = 'Website / WhatsApp Link';
+                    destLabel.innerText = cfg.destLabel;
                 }
             }
+        } else {
+            destLabel.innerText = cfg.destLabel;
         }
     }
+    if (typeof updateAdPreview === 'function') updateAdPreview();
 }
 
 function updateWebsitePreviewUrl(val) {
@@ -3451,17 +3499,28 @@ function populateWhatsAppNumbers() {
     select.innerHTML = '<option value="">-- Choose Linked Page Number --</option>';
 
     let defaultNumber = '';
+    const seenDigits = new Set();
 
-    // Check connected pages for phone numbers (e.g. Kairali has +919497694866)
+    // Check connected pages for all linked WhatsApp numbers (matching Meta Ads Manager)
     if (connectedPages && connectedPages.length > 0) {
         connectedPages.forEach(p => {
-            if (p.phone) {
+            const pageNums = Array.isArray(p.whatsapp_numbers) && p.whatsapp_numbers.length > 0
+                ? p.whatsapp_numbers
+                : (p.phone ? [{ number: p.phone, note: '' }] : []);
+
+            pageNums.forEach(entry => {
+                const numVal = String(entry.number || '').trim();
+                const digits = numVal.replace(/[^0-9]/g, '');
+                if (!digits || seenDigits.has(digits)) return;
+                seenDigits.add(digits);
+
                 const opt = document.createElement('option');
-                opt.value = p.phone;
-                opt.innerText = `📱 ${p.name.trim()} (${p.phone})`;
+                opt.value = numVal;
+                const noteSuffix = entry.note ? ` · ${entry.note}` : '';
+                opt.innerText = `📱 ${p.name.trim()} (${numVal}${noteSuffix})`;
                 select.appendChild(opt);
-                if (!defaultNumber) defaultNumber = p.phone;
-            }
+                if (!defaultNumber) defaultNumber = numVal;
+            });
         });
     }
 
@@ -3475,6 +3534,10 @@ function populateWhatsAppNumbers() {
         select.value = defaultNumber;
         input.value = defaultNumber;
         updateWhatsAppPreviewNumber(defaultNumber);
+    } else if (input.value) {
+        const currentDigits = String(input.value).replace(/[^0-9]/g, '');
+        const matchingOpt = Array.from(select.options).find(o => o.value.replace(/[^0-9]/g, '') === currentDigits);
+        if (matchingOpt) select.value = matchingOpt.value;
     }
 }
 
@@ -3700,14 +3763,138 @@ function buildWhatsAppDestinationPreviewHtml() {
     `;
 }
 
+let activeAdPlacement = 'fb_feed';
+let modalAdPreviewState = null;
+let activeModalPlacement = 'fb_feed';
+
+function buildPlacementPreviewCardHtml({ placement = 'fb_feed', brandName = 'Your Brand', primaryText = '', headline = '', description = '', mediaUrl = '', posterUrl = '', isVideo = false, ctaLabel = 'Send Message', advantageMusic = false }) {
+    const mediaHtml = isVideo && mediaUrl
+        ? `<video src="${escapeHtmlSafe(mediaUrl)}" ${posterUrl ? `poster="${escapeHtmlSafe(posterUrl)}"` : ''} controls playsinline style="width:100%;height:100%;max-height:360px;object-fit:cover;background:#0f172a;display:block;"></video>`
+        : (mediaUrl
+            ? `<img src="${escapeHtmlSafe(mediaUrl)}" alt="Ad Creative" style="width:100%;height:100%;max-height:360px;object-fit:cover;display:block;" onerror="this.style.display='none'">`
+            : `<span style="color:#94a3b8;font-size:0.84rem;">Ad Creative Media</span>`);
+    const musicBadge = advantageMusic
+        ? `<span style="display:inline-flex;align-items:center;gap:4px;background:rgba(15,23,42,0.78);color:#fde047;border:1px solid rgba(253,224,71,0.4);padding:2px 8px;border-radius:999px;font-size:0.68rem;font-weight:700;">🎵 Advantage+ Music</span>`
+        : '';
+
+    if (placement === 'stories' || placement === 'reels') {
+        const isReels = placement === 'reels';
+        return `
+            <div style="max-width:260px;margin:0 auto;border-radius:14px;overflow:hidden;background:#0f172a;color:#ffffff;border:1px solid #1e293b;box-shadow:0 6px 18px rgba(0,0,0,0.22);position:relative;">
+                <div style="padding:8px 10px;display:flex;align-items:center;justify-content:space-between;gap:6px;background:linear-gradient(to bottom,rgba(15,23,42,0.92),rgba(15,23,42,0.4));">
+                    <div style="display:flex;align-items:center;gap:6px;min-width:0;">
+                        <div style="width:24px;height:24px;border-radius:50%;background:#3b82f6;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:0.72rem;flex-shrink:0;">O</div>
+                        <div style="min-width:0;">
+                            <div style="font-size:0.76rem;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtmlSafe(brandName)}</div>
+                            <div style="font-size:0.62rem;color:#cbd5e1;">Sponsored • ${isReels ? 'Reels' : 'Story'}</div>
+                        </div>
+                    </div>
+                    ${musicBadge}
+                </div>
+                <div style="aspect-ratio:9/14;background:#111827;display:flex;align-items:center;justify-content:center;overflow:hidden;position:relative;">
+                    ${mediaHtml}
+                    ${isReels ? `<div style="position:absolute;right:8px;bottom:14px;display:flex;flex-direction:column;gap:8px;font-size:0.9rem;text-shadow:0 1px 4px rgba(0,0,0,0.8);"><span>❤️</span><span>💬</span><span>↗️</span></div>` : ''}
+                </div>
+                <div style="padding:10px;background:linear-gradient(to top,rgba(15,23,42,0.98),rgba(15,23,42,0.75));">
+                    ${primaryText ? `<div style="font-size:0.72rem;color:#e2e8f0;line-height:1.35;margin-bottom:6px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;">${escapeHtmlSafe(primaryText)}</div>` : ''}
+                    <div style="background:#ffffff;color:#0f172a;text-align:center;padding:6px 10px;border-radius:999px;font-size:0.75rem;font-weight:800;">${escapeHtmlSafe(ctaLabel)} ⌃</div>
+                </div>
+            </div>
+        `;
+    }
+
+    if (placement === 'ig_feed') {
+        return `
+            <div style="border:1px solid #d1d5db;border-radius:8px;background:#ffffff;color:#111827;overflow:hidden;box-shadow:0 2px 4px rgba(0,0,0,0.05);">
+                <div style="padding:8px 12px;display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid #f3f4f6;">
+                    <div style="display:flex;align-items:center;gap:8px;">
+                        <div style="width:28px;height:28px;border-radius:50%;background:linear-gradient(45deg,#f59e0b,#ec4899,#6366f1);color:#fff;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:0.75rem;">O</div>
+                        <div>
+                            <div style="font-weight:700;font-size:0.8rem;">${escapeHtmlSafe(brandName)}</div>
+                            <div style="font-size:0.66rem;color:#6b7280;">Sponsored • Instagram</div>
+                        </div>
+                    </div>
+                    <span style="font-size:0.85rem;color:#6b7280;">•••</span>
+                </div>
+                <div style="width:100%;min-height:190px;max-height:360px;background:#f3f4f6;display:flex;align-items:center;justify-content:center;overflow:hidden;">${mediaHtml}</div>
+                <div style="padding:8px 12px;background:#eff6ff;color:#1d4ed8;display:flex;justify-content:space-between;align-items:center;font-weight:700;font-size:0.78rem;border-top:1px solid #dbeafe;">
+                    <span>${escapeHtmlSafe(ctaLabel)}</span>
+                    <span>›</span>
+                </div>
+                <div style="padding:8px 12px;">
+                    <div style="font-size:0.85rem;margin-bottom:4px;">❤️ 💬 ↗️</div>
+                    ${headline ? `<div style="font-weight:700;font-size:0.82rem;margin-bottom:2px;">${escapeHtmlSafe(headline)}</div>` : ''}
+                    ${primaryText ? `<div style="font-size:0.78rem;color:#374151;line-height:1.35;white-space:pre-wrap;">${escapeHtmlSafe(primaryText)}</div>` : ''}
+                </div>
+            </div>
+        `;
+    }
+
+    // Default FB Feed
+    return `
+        <div style="border:1px solid #d1d5db;border-radius:8px;background:#ffffff;color:#111827;overflow:hidden;box-shadow:0 2px 4px rgba(0,0,0,0.05);">
+            <div style="padding:10px 12px;display:flex;align-items:center;gap:8px;border-bottom:1px solid #f3f4f6;">
+                <div style="width:32px;height:32px;border-radius:50%;background:#3b82f6;color:white;display:flex;align-items:center;justify-content:center;font-weight:bold;font-size:0.8rem;flex-shrink:0;">O</div>
+                <div style="min-width:0;">
+                    <div style="font-weight:600;font-size:0.85rem;">${escapeHtmlSafe(brandName)}</div>
+                    <div style="font-size:0.7rem;color:#6b7280;">Sponsored • 🌐</div>
+                </div>
+            </div>
+            ${primaryText ? `<div style="padding:10px 12px;font-size:0.85rem;line-height:1.4;word-break:break-word;white-space:pre-wrap;">${escapeHtmlSafe(primaryText)}</div>` : ''}
+            <div style="width:100%;min-height:180px;max-height:360px;background:#f3f4f6;display:flex;align-items:center;justify-content:center;overflow:hidden;">${mediaHtml}</div>
+            <div style="padding:10px 12px;background:#f9fafb;display:flex;justify-content:space-between;align-items:center;gap:10px;border-top:1px solid #f3f4f6;">
+                <div style="flex:1;min-width:0;overflow:hidden;">
+                    ${headline ? `<div style="font-weight:700;font-size:0.9rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtmlSafe(headline)}</div>` : ''}
+                    ${description ? `<div style="font-size:0.75rem;color:#6b7280;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtmlSafe(description)}</div>` : ''}
+                </div>
+                <span style="background:#25d366;color:white;padding:6px 12px;border-radius:4px;font-weight:600;font-size:0.8rem;flex-shrink:0;">${escapeHtmlSafe(ctaLabel)}</span>
+            </div>
+        </div>
+    `;
+}
+
+function switchAdPlacementPreview(place) {
+    activeAdPlacement = place || 'fb_feed';
+    document.querySelectorAll('#preview-placement-bar .ad-place-pill').forEach(btn => {
+        const isActive = btn.dataset.place === activeAdPlacement;
+        btn.style.borderColor = isActive ? '#2563eb' : 'var(--border-color)';
+        btn.style.background = isActive ? '#eff6ff' : 'var(--bg-surface)';
+        btn.style.color = isActive ? '#2563eb' : 'var(--text-secondary)';
+    });
+    updateAdPreview();
+}
+
+function switchModalAdPlacement(place) {
+    if (!modalAdPreviewState) return;
+    activeModalPlacement = place || 'fb_feed';
+    document.querySelectorAll('#modal-placement-bar .modal-place-pill').forEach(btn => {
+        const isActive = btn.dataset.place === activeModalPlacement;
+        btn.style.borderColor = isActive ? '#2563eb' : 'var(--border-color)';
+        btn.style.background = isActive ? '#eff6ff' : 'var(--bg-surface)';
+        btn.style.color = isActive ? '#2563eb' : 'var(--text-secondary)';
+    });
+    const slot = document.getElementById('modal-placement-preview-slot');
+    if (slot) {
+        slot.innerHTML = buildPlacementPreviewCardHtml({ ...modalAdPreviewState, placement: activeModalPlacement });
+    }
+}
+
 function switchAdPreviewTab(mode) {
     const adCard = document.getElementById('preview-card-ad');
+    const vertCard = document.getElementById('preview-card-vertical');
+    const placeBar = document.getElementById('preview-placement-bar');
     const destCard = document.getElementById('preview-card-dest');
     const tabAd = document.getElementById('preview-tab-ad');
     const tabDest = document.getElementById('preview-tab-dest');
     const isDest = mode === 'destination';
 
-    if (adCard) adCard.style.display = isDest ? 'none' : 'block';
+    if (placeBar) placeBar.style.display = isDest ? 'none' : 'flex';
+    if (isDest) {
+        if (adCard) adCard.style.display = 'none';
+        if (vertCard) vertCard.style.display = 'none';
+    } else {
+        updateAdPreview();
+    }
     if (destCard) {
         destCard.style.display = isDest ? 'block' : 'none';
         if (isDest) destCard.innerHTML = buildWhatsAppDestinationPreviewHtml();
@@ -3760,7 +3947,36 @@ function updateAdPreview() {
     }
 
     const destCard = document.getElementById('preview-card-dest');
-    if (destCard && destCard.style.display !== 'none') {
+    const adCard = document.getElementById('preview-card-ad');
+    const vertCard = document.getElementById('preview-card-vertical');
+    const isDestVisible = destCard && destCard.style.display !== 'none';
+
+    if (!isDestVisible) {
+        if (activeAdPlacement === 'fb_feed') {
+            if (adCard) adCard.style.display = 'block';
+            if (vertCard) vertCard.style.display = 'none';
+        } else {
+            if (adCard) adCard.style.display = 'none';
+            if (vertCard) {
+                const destVal = document.getElementById('camp-destination')?.value || 'WHATSAPP';
+                const cfg = getObjectiveConfig(destVal);
+                const advantageMusic = Boolean(document.getElementById('camp-advantage-music')?.checked);
+                vertCard.innerHTML = buildPlacementPreviewCardHtml({
+                    placement: activeAdPlacement,
+                    brandName: (typeof appBrandName !== 'undefined' && appBrandName) ? appBrandName : 'Your Brand',
+                    primaryText,
+                    headline,
+                    description,
+                    mediaUrl: mediaSrc,
+                    posterUrl: uploadedAdImagePublicUrl,
+                    isVideo,
+                    ctaLabel: cfg.ctaLabel,
+                    advantageMusic
+                });
+                vertCard.style.display = 'block';
+            }
+        }
+    } else {
         destCard.innerHTML = buildWhatsAppDestinationPreviewHtml();
     }
 }
@@ -4024,6 +4240,7 @@ async function saveCampaignDraft() {
         return;
     }
 
+    const objCfg = getObjectiveConfig(destinationType);
     const campaignPayload = {
         name,
         primaryText,
@@ -4036,6 +4253,9 @@ async function saveCampaignDraft() {
         thumbnailHash: isVideoDraft ? (uploadedAdImageHash || '') : '',
         videoUrl,
         videoId: isVideoDraft ? (uploadedAdVideoId || '') : '',
+        advantageMusic: Boolean(document.getElementById('camp-advantage-music')?.checked),
+        objective: objCfg.metaObjective,
+        callToActionType: objCfg.ctaType,
         destinationType,
         whatsappPhoneNumber: cleanWaNumber,
         websiteUrl: websiteUrl,
@@ -4231,7 +4451,23 @@ function closeInsightsModal() {
     if (modal) modal.style.display = 'none';
 }
 
-async function viewCampaignInsights(id) {
+function buildInsightsSparklineSvg(values, strokeColor = '#2563eb') {
+    const nums = Array.isArray(values) && values.length > 0 ? values.map(v => Number(v) || 0) : [0, 0];
+    const ptsInput = nums.length === 1 ? [nums[0], nums[0]] : nums;
+    const w = 120;
+    const h = 34;
+    const min = Math.min(...ptsInput);
+    const max = Math.max(...ptsInput);
+    const span = max - min || 1;
+    const coords = ptsInput.map((v, i) => {
+        const x = (i / (ptsInput.length - 1)) * (w - 4) + 2;
+        const y = h - 4 - ((v - min) / span) * (h - 8);
+        return `${x.toFixed(1)},${y.toFixed(1)}`;
+    }).join(' ');
+    return `<svg width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" style="display:block;flex-shrink:0;"><polyline fill="none" stroke="${strokeColor}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" points="${coords}"/></svg>`;
+}
+
+async function viewCampaignInsights(id, datePreset = 'maximum') {
     if (!id) return;
     const modal = document.getElementById('insights-modal');
     const titleEl = document.getElementById('insights-modal-title');
@@ -4244,59 +4480,104 @@ async function viewCampaignInsights(id) {
     if (titleEl) titleEl.innerText = `📊 ${campName}`;
     if (bodyEl) bodyEl.innerHTML = `<div style="text-align:center;padding:2rem;color:var(--text-secondary);">Fetching live Meta insights...</div>`;
     if (modal) modal.style.display = 'flex';
-    if (refreshBtn) refreshBtn.onclick = () => viewCampaignInsights(id);
+    if (refreshBtn) refreshBtn.onclick = () => viewCampaignInsights(id, datePreset);
 
     try {
         const safeId = encodeURIComponent(String(id).trim());
-        const res = await fetch(`/api/ads/campaigns/${safeId}/insights`);
+        const res = await fetch(`/api/ads/campaigns/${safeId}/insights?datePreset=${encodeURIComponent(datePreset)}`);
         const data = await res.json();
         if (!data.success) throw new Error(data.error || 'Failed to load insights');
 
         const ins = data.metaInsights || {};
-        const spend = Number(ins.spend || 0).toFixed(2);
-        const impressions = Number(ins.impressions || 0).toLocaleString();
-        const reach = Number(ins.reach || 0).toLocaleString();
-        const clicks = Number(ins.clicks || 0).toLocaleString();
+        const series = Array.isArray(ins.daily_series) ? ins.daily_series : [];
+        const spendNum = Number(ins.spend || 0);
+        const spend = spendNum.toFixed(2);
+        const impressionsNum = Number(ins.impressions || 0);
+        const reachNum = Number(ins.reach || 0);
+        const clicksNum = Number(ins.clicks || 0);
         const cpc = Number(ins.cpc || 0).toFixed(2);
-        const msgAction = Array.isArray(ins.actions)
-            ? ins.actions.find(a => a.action_type === 'onsite_conversion.messaging_conversation_started_7d')
-            : null;
-        const leads = Number(msgAction?.value || data.attributedLeadsCount || 0).toLocaleString();
+        const frequency = Number(ins.frequency || 0).toFixed(2);
+        const dailyBudget = Number(data.dailyBudget || cachedCamp?.dailyBudget || 0);
 
-        const isZero = Number(ins.impressions || 0) === 0 && Number(ins.spend || 0) === 0;
+        const getMsgCount = (actions) => {
+            if (!Array.isArray(actions)) return 0;
+            const act = actions.find(a =>
+                a.action_type === 'onsite_conversion.messaging_conversation_started_7d' ||
+                a.action_type === 'onsite_conversion.total_messaging_connection'
+            );
+            return Number(act?.value || 0);
+        };
+        const msgStartedNum = getMsgCount(ins.actions) || Number(data.attributedLeadsCount || 0);
+        const costPerMsg = msgStartedNum > 0 ? (spendNum / msgStartedNum).toFixed(2) : '0.00';
+
+        const msgSeries = series.map(d => getMsgCount(d.actions));
+        const reachSeries = series.map(d => Number(d.reach || 0));
+        const impSeries = series.map(d => Number(d.impressions || 0));
+        const spendSeries = series.map(d => Number(d.spend || 0));
+        const clickSeries = series.map(d => Number(d.clicks || 0));
+
+        const tabBtn = (presetKey, label) => {
+            const active = datePreset === presetKey;
+            return `<button type="button" onclick="viewCampaignInsights('${String(id).replace(/'/g, "\\'")}', '${presetKey}')" style="padding:5px 12px;border-radius:999px;border:1px solid ${active ? '#2563eb' : 'var(--border-color)'};background:${active ? '#eff6ff' : 'var(--bg-surface)'};color:${active ? '#2563eb' : 'var(--text-secondary)'};font-size:0.78rem;font-weight:700;cursor:pointer;">${label}</button>`;
+        };
+
+        const isZero = impressionsNum === 0 && spendNum === 0;
 
         bodyEl.innerHTML = `
-            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;">
-                <div style="padding:12px;border-radius:8px;background:rgba(245,158,11,0.1);border:1px solid rgba(245,158,11,0.3);">
-                    <div style="font-size:0.75rem;font-weight:600;color:#d97706;">💰 Total Spend</div>
-                    <div style="font-size:1.35rem;font-weight:800;margin:4px 0;">₹${spend}</div>
-                    <div style="font-size:0.7rem;color:var(--text-secondary);">Amount spent so far</div>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px;">
+                ${tabBtn('last_30d', '30 days')}
+                ${tabBtn('maximum', 'Maximum')}
+                ${tabBtn('today', 'Today')}
+            </div>
+            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;">
+                <div style="padding:12px;border-radius:8px;background:var(--bg-primary);border:1px solid var(--border-color);display:flex;justify-content:space-between;align-items:center;gap:8px;">
+                    <div>
+                        <div style="font-size:0.74rem;font-weight:600;color:var(--text-secondary);">Messaging conversations started</div>
+                        <div style="font-size:1.35rem;font-weight:800;margin-top:4px;color:#16a34a;">${msgStartedNum.toLocaleString()}</div>
+                    </div>
+                    ${buildInsightsSparklineSvg(msgSeries, '#16a34a')}
                 </div>
-                <div style="padding:12px;border-radius:8px;background:rgba(59,130,246,0.1);border:1px solid rgba(59,130,246,0.3);">
-                    <div style="font-size:0.75rem;font-weight:600;color:#2563eb;">👀 Impressions</div>
-                    <div style="font-size:1.35rem;font-weight:800;margin:4px 0;">${impressions}</div>
-                    <div style="font-size:0.7rem;color:var(--text-secondary);">Times ad was shown</div>
+                <div style="padding:12px;border-radius:8px;background:var(--bg-primary);border:1px solid var(--border-color);display:flex;justify-content:space-between;align-items:center;gap:8px;">
+                    <div>
+                        <div style="font-size:0.74rem;font-weight:600;color:var(--text-secondary);">Reach</div>
+                        <div style="font-size:1.35rem;font-weight:800;margin-top:4px;color:#7c3aed;">${reachNum.toLocaleString()}</div>
+                    </div>
+                    ${buildInsightsSparklineSvg(reachSeries, '#7c3aed')}
                 </div>
-                <div style="padding:12px;border-radius:8px;background:rgba(139,92,246,0.1);border:1px solid rgba(139,92,246,0.3);">
-                    <div style="font-size:0.75rem;font-weight:600;color:#7c3aed;">👥 Reach</div>
-                    <div style="font-size:1.35rem;font-weight:800;margin:4px 0;">${reach}</div>
-                    <div style="font-size:0.7rem;color:var(--text-secondary);">Unique people reached</div>
+                <div style="padding:12px;border-radius:8px;background:var(--bg-primary);border:1px solid var(--border-color);">
+                    <div style="font-size:0.74rem;font-weight:600;color:var(--text-secondary);">Cost per Messaging conversation started</div>
+                    <div style="font-size:1.35rem;font-weight:800;margin-top:4px;">₹${costPerMsg}</div>
                 </div>
-                <div style="padding:12px;border-radius:8px;background:rgba(16,185,129,0.1);border:1px solid rgba(16,185,129,0.3);">
-                    <div style="font-size:0.75rem;font-weight:600;color:#059669;">👆 Clicks</div>
-                    <div style="font-size:1.35rem;font-weight:800;margin:4px 0;">${clicks}</div>
-                    <div style="font-size:0.7rem;color:var(--text-secondary);">People who tapped ad</div>
+                <div style="padding:12px;border-radius:8px;background:var(--bg-primary);border:1px solid var(--border-color);display:flex;justify-content:space-between;align-items:center;gap:8px;">
+                    <div>
+                        <div style="font-size:0.74rem;font-weight:600;color:var(--text-secondary);">Impressions</div>
+                        <div style="font-size:1.35rem;font-weight:800;margin-top:4px;color:#2563eb;">${impressionsNum.toLocaleString()}</div>
+                    </div>
+                    ${buildInsightsSparklineSvg(impSeries, '#2563eb')}
                 </div>
-                <div style="padding:12px;border-radius:8px;background:rgba(37,211,102,0.1);border:1px solid rgba(37,211,102,0.3);">
-                    <div style="font-size:0.75rem;font-weight:600;color:#16a34a;">💬 WhatsApp Leads</div>
-                    <div style="font-size:1.35rem;font-weight:800;margin:4px 0;">${leads}</div>
-                    <div style="font-size:0.7rem;color:var(--text-secondary);">Inquiries in your CRM</div>
+                <div style="padding:12px;border-radius:8px;background:var(--bg-primary);border:1px solid var(--border-color);display:flex;justify-content:space-between;align-items:center;gap:8px;">
+                    <div>
+                        <div style="font-size:0.74rem;font-weight:600;color:var(--text-secondary);">Spent</div>
+                        <div style="font-size:1.35rem;font-weight:800;margin-top:4px;color:#d97706;">₹${spend}</div>
+                        <div style="font-size:0.7rem;color:var(--text-secondary);">${dailyBudget > 0 ? `₹${dailyBudget}/day budget` : 'Account budget'}</div>
+                    </div>
+                    ${buildInsightsSparklineSvg(spendSeries, '#d97706')}
                 </div>
-                <div style="padding:12px;border-radius:8px;background:rgba(107,114,128,0.1);border:1px solid rgba(107,114,128,0.3);">
-                    <div style="font-size:0.75rem;font-weight:600;color:var(--text-secondary);">📊 Cost / Click</div>
-                    <div style="font-size:1.35rem;font-weight:800;margin:4px 0;">₹${cpc}</div>
-                    <div style="font-size:0.7rem;color:var(--text-secondary);">Average cost per tap</div>
+                <div style="padding:12px;border-radius:8px;background:var(--bg-primary);border:1px solid var(--border-color);display:flex;justify-content:space-between;align-items:center;gap:8px;">
+                    <div>
+                        <div style="font-size:0.74rem;font-weight:600;color:var(--text-secondary);">Clicks (All ad taps)</div>
+                        <div style="font-size:1.35rem;font-weight:800;margin-top:4px;color:#059669;">${clicksNum.toLocaleString()}</div>
+                        <div style="font-size:0.7rem;color:var(--text-secondary);">₹${cpc} / tap</div>
+                    </div>
+                    ${buildInsightsSparklineSvg(clickSeries, '#059669')}
                 </div>
+            </div>
+            <div style="margin-top:10px;padding:10px 12px;border-radius:8px;background:var(--bg-primary);border:1px solid var(--border-color);display:flex;justify-content:space-between;align-items:center;">
+                <div>
+                    <div style="font-size:0.72rem;font-weight:700;text-transform:uppercase;color:var(--text-secondary);">Ad creative insights</div>
+                    <div style="font-size:0.86rem;font-weight:600;margin-top:2px;">Frequency</div>
+                </div>
+                <div style="font-size:1.2rem;font-weight:800;">${frequency}</div>
             </div>
             ${isZero ? `<div style="margin-top:12px;padding:10px 12px;border-radius:6px;background:var(--bg-primary);border:1px solid var(--border-color);font-size:0.78rem;color:var(--text-secondary);">ℹ️ <b>No delivery yet:</b> New campaigns take 15–30 minutes after going ACTIVE for Meta to start reporting impressions and spend.</div>` : ''}
         `;
@@ -6056,6 +6337,8 @@ window.fetchConnectedAccounts = fetchConnectedAccounts;
 window.openNewCampaignModal = openNewCampaignModal;
 window.editCampaignDraft = editCampaignDraft;
 window.editLiveCampaign = editLiveCampaign;
+window.switchAdPlacementPreview = switchAdPlacementPreview;
+window.switchModalAdPlacement = switchModalAdPlacement;
 window.validateWelcomeMessage = validateWelcomeMessage;
 window.validateCampaignCreativeFields = validateCampaignCreativeFields;
 window.validateAgeRange = validateAgeRange;

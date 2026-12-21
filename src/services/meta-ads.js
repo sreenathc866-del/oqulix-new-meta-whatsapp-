@@ -126,15 +126,72 @@ async function getAdAccounts() {
 async function getPagesAndInstagramAccounts() {
   const token = getMetaAccessToken();
   if (!token) throw new Error('META_ADS_ACCESS_TOKEN missing in .env');
+  const graphBaseUrl = getGraphBaseUrl();
 
-  const response = await axios.get(`${getGraphBaseUrl()}/me/accounts`, {
+  const response = await axios.get(`${graphBaseUrl}/me/accounts`, {
     params: {
-      fields: 'id,name,phone,access_token,category,instagram_business_account{id,username,profile_picture_url}',
+      fields: 'id,name,phone,access_token,category,instagram_business_account{id,username,profile_picture_url},whatsapp_business_account{id,name}',
       access_token: token
     }
   });
 
-  return response.data?.data || [];
+  const pages = response.data?.data || [];
+  const configuredWabaId = envManager.getEnv('WHATSAPP_BUSINESS_ACCOUNT_ID', '');
+  const waToken = envManager.getEnv('WHATSAPP_ACCESS_TOKEN', '') || token;
+  const configuredAdAccountId = normalizeAdAccountId(getConfiguredAdAccountId());
+
+  // Also inspect existing AdSets in the Ad Account to discover all WhatsApp numbers linked via promoted_object
+  let adSetPromotedObjects = [];
+  if (configuredAdAccountId) {
+    try {
+      const adsetsRes = await axios.get(`${graphBaseUrl}/${configuredAdAccountId}/adsets`, {
+        params: { fields: 'promoted_object', limit: 30, access_token: token }
+      });
+      adSetPromotedObjects = (adsetsRes.data?.data || [])
+        .map(a => a.promoted_object)
+        .filter(Boolean);
+    } catch (_) {}
+  }
+
+  // Fetch all WhatsApp numbers linked to each Page (WABA Cloud API + Page + AdSet promoted_objects)
+  await Promise.all(pages.map(async (page) => {
+    const seenDigits = new Set();
+    const numbersList = [];
+    const addNum = (rawNum, note = '') => {
+      const clean = String(rawNum || '').trim();
+      const digits = clean.replace(/[^0-9]/g, '');
+      if (!digits || seenDigits.has(digits)) return;
+      seenDigits.add(digits);
+      const formatted = clean.startsWith('+') ? clean : `+${digits}`;
+      numbersList.push({
+        number: formatted,
+        digits,
+        note
+      });
+    };
+
+    const wabaRes = (page.whatsapp_business_account?.id || configuredWabaId)
+      ? await axios.get(`${graphBaseUrl}/${page.whatsapp_business_account?.id || configuredWabaId}/phone_numbers`, {
+          params: { fields: 'id,display_phone_number,verified_name', access_token: waToken }
+        }).catch(() => ({ data: { data: [] } }))
+      : { data: { data: [] } };
+
+    for (const item of (wabaRes.data?.data || [])) {
+      addNum(item.display_phone_number || item.phone_number, 'Cloud API account');
+    }
+    if (page.phone) {
+      addNum(page.phone, '');
+    }
+    for (const po of adSetPromotedObjects) {
+      if (String(po.page_id || '') === String(page.id) && po.whatsapp_phone_number) {
+        addNum(po.whatsapp_phone_number, '');
+      }
+    }
+
+    page.whatsapp_numbers = numbersList;
+  }));
+
+  return pages;
 }
 
 /**
@@ -465,7 +522,8 @@ async function createAdSet(adAccountId, {
   startTime,
   endTime,
   destinationType = 'WHATSAPP', // 'WHATSAPP', 'LEAD_GENERATION', 'WEBSITE'
-  pageId
+  pageId,
+  whatsappPhoneNumber
 }) {
   const token = getMetaAccessToken();
   if (!token) throw new Error('META_ADS_ACCESS_TOKEN missing in .env');
@@ -495,12 +553,30 @@ async function createAdSet(adAccountId, {
     payload.destination_type = 'WHATSAPP';
     if (pageId) {
       payload.promoted_object = { page_id: pageId };
+      const cleanWaDigits = String(whatsappPhoneNumber || '').replace(/[^0-9]/g, '');
+      if (cleanWaDigits) {
+        payload.promoted_object.whatsapp_phone_number = cleanWaDigits;
+      }
     }
   }
 
-  const response = await axios.post(`${getGraphBaseUrl()}/${cleanAccountId}/adsets`, payload, {
-    params: { access_token: token }
-  });
+  let response;
+  try {
+    response = await axios.post(`${getGraphBaseUrl()}/${cleanAccountId}/adsets`, payload, {
+      params: { access_token: token }
+    });
+  } catch (err) {
+    const errMsg = String(err.response?.data?.error?.message || '').toLowerCase();
+    if (payload.promoted_object?.whatsapp_phone_number && (errMsg.includes('whatsapp_phone_number') || errMsg.includes('promoted_object'))) {
+      console.warn('[Meta Ads] promoted_object.whatsapp_phone_number rejected by Meta, retrying with page_id only:', err.response?.data?.error?.message);
+      delete payload.promoted_object.whatsapp_phone_number;
+      response = await axios.post(`${getGraphBaseUrl()}/${cleanAccountId}/adsets`, payload, {
+        params: { access_token: token }
+      });
+    } else {
+      throw err;
+    }
+  }
 
   return response.data;
 }
@@ -526,7 +602,8 @@ async function createAdCreative(adAccountId, {
   websiteUrl,
   leadGenFormId,
   welcomeMessage,
-  prefilledMessage
+  prefilledMessage,
+  advantageMusic = false
 }) {
   const token = getMetaAccessToken();
   if (!token) throw new Error('META_ADS_ACCESS_TOKEN missing in .env');
@@ -627,6 +704,14 @@ async function createAdCreative(adAccountId, {
     object_story_spec: objectStorySpec
   };
 
+  if (advantageMusic) {
+    payload.degrees_of_freedom_spec = {
+      creative_features_spec: {
+        audio: { enroll_status: 'OPT_IN' }
+      }
+    };
+  }
+
   let response;
   try {
     response = await axios.post(`${graphBaseUrl}/${cleanAccountId}/adcreatives`, payload, {
@@ -638,6 +723,12 @@ async function createAdCreative(adAccountId, {
     if (payload.object_story_spec.instagram_actor_id && (errMsgLower.includes('instagram_actor_id') || err.response?.data?.error?.error_subcode === 1359000)) {
       console.warn('[Meta Ads] instagram_actor_id rejected by Meta. Retrying creative with Facebook Page identity...');
       delete payload.object_story_spec.instagram_actor_id;
+      response = await axios.post(`${graphBaseUrl}/${cleanAccountId}/adcreatives`, payload, {
+        params: { access_token: token }
+      });
+    } else if (payload.degrees_of_freedom_spec && (errMsgLower.includes('degrees_of_freedom') || errMsgLower.includes('creative_features') || errMsgLower.includes('audio'))) {
+      console.warn('[Meta Ads] Advantage+ Creative audio rejected by Meta. Retrying creative without degrees_of_freedom_spec...');
+      delete payload.degrees_of_freedom_spec;
       response = await axios.post(`${graphBaseUrl}/${cleanAccountId}/adcreatives`, payload, {
         params: { access_token: token }
       });
@@ -718,7 +809,7 @@ async function getCampaignDetails(campaignId) {
 
   const res = await axios.get(`${getGraphBaseUrl()}/${campaignId}`, {
     params: {
-      fields: 'id,name,status,objective,daily_budget,lifetime_budget,created_time,start_time,stop_time,adsets.limit(5){id,name,daily_budget,lifetime_budget,status,start_time,end_time,targeting},ads.limit(5){id,name,status,creative{id,name,title,body,image_url,thumbnail_url,object_story_spec,call_to_action_type}}',
+      fields: 'id,name,status,objective,daily_budget,lifetime_budget,created_time,start_time,stop_time,adsets.limit(5){id,name,daily_budget,lifetime_budget,status,start_time,end_time,targeting,promoted_object},ads.limit(5){id,name,status,creative{id,name,title,body,image_url,thumbnail_url,object_story_spec,call_to_action_type}}',
       access_token: token
     }
   });
@@ -751,7 +842,12 @@ async function getCampaignDetails(campaignId) {
     adSetName: firstAdSet?.name || '',
     adSetId: firstAdSet?.id || '',
     adId: firstAd?.id || '',
-    pageId: firstAd?.creative?.object_story_spec?.page_id || '',
+    pageId: firstAd?.creative?.object_story_spec?.page_id || firstAdSet?.promoted_object?.page_id || '',
+    whatsappPhoneNumber: firstAdSet?.promoted_object?.whatsapp_phone_number
+      ? (String(firstAdSet.promoted_object.whatsapp_phone_number).startsWith('+')
+          ? String(firstAdSet.promoted_object.whatsapp_phone_number)
+          : `+${firstAdSet.promoted_object.whatsapp_phone_number}`)
+      : '',
     rawTargeting: firstAdSet?.targeting || null,
     ...creativeDetails,
     ...targetingSummary,
@@ -771,7 +867,7 @@ async function updateLiveCampaign(campaignId, updates = {}) {
 
   const inspectRes = await axios.get(`${graphBaseUrl}/${campaignId}`, {
     params: {
-      fields: 'id,name,objective,adsets.limit(5){id,name,daily_budget,destination_type},ads.limit(5){id,name,creative{id,object_story_spec}}',
+      fields: 'id,name,objective,adsets.limit(5){id,name,daily_budget,destination_type,promoted_object},ads.limit(5){id,name,creative{id,object_story_spec}}',
       access_token: token
     }
   });
@@ -798,10 +894,32 @@ async function updateLiveCampaign(campaignId, updates = {}) {
     if (updates.endTime) {
       adSetPayload.end_time = updates.endTime;
     }
+    const cleanWaDigits = String(updates.whatsappPhoneNumber || '').replace(/[^0-9]/g, '');
+    const pageIdForAdSet = updates.pageId || firstAdSet?.promoted_object?.page_id || firstAd?.creative?.object_story_spec?.page_id;
+    if (cleanWaDigits && pageIdForAdSet && (updates.destinationType === 'WHATSAPP' || firstAdSet?.destination_type === 'WHATSAPP')) {
+      adSetPayload.promoted_object = {
+        page_id: pageIdForAdSet,
+        whatsapp_phone_number: cleanWaDigits
+      };
+    }
     if (Object.keys(adSetPayload).length > 0) {
-      await axios.post(`${graphBaseUrl}/${firstAdSet.id}`, adSetPayload, {
-        params: { access_token: token }
-      });
+      try {
+        await axios.post(`${graphBaseUrl}/${firstAdSet.id}`, adSetPayload, {
+          params: { access_token: token }
+        });
+      } catch (adSetErr) {
+        const errMsg = String(adSetErr.response?.data?.error?.message || '').toLowerCase();
+        if (adSetPayload.promoted_object && (errMsg.includes('promoted_object') || errMsg.includes('whatsapp_phone_number'))) {
+          delete adSetPayload.promoted_object;
+          if (Object.keys(adSetPayload).length > 0) {
+            await axios.post(`${graphBaseUrl}/${firstAdSet.id}`, adSetPayload, {
+              params: { access_token: token }
+            });
+          }
+        } else {
+          throw adSetErr;
+        }
+      }
     }
   }
 
@@ -832,7 +950,8 @@ async function updateLiveCampaign(campaignId, updates = {}) {
         whatsappPhoneNumber: updates.whatsappPhoneNumber || '',
         websiteUrl: updates.websiteUrl || '',
         welcomeMessage: updates.welcomeMessage || '',
-        prefilledMessage: updates.prefilledMessage || ''
+        prefilledMessage: updates.prefilledMessage || '',
+        advantageMusic: Boolean(updates.advantageMusic)
       });
       newCreativeId = creative.id;
 
@@ -899,15 +1018,35 @@ async function getCampaignInsights(campaignId, datePreset = 'maximum') {
   const token = getMetaAccessToken();
   if (!token) throw new Error('META_ADS_ACCESS_TOKEN missing in .env');
 
-  const response = await axios.get(`${getGraphBaseUrl()}/${campaignId}/insights`, {
-    params: {
-      fields: 'impressions,reach,spend,clicks,cpc,cpm,actions,cost_per_action_type',
-      date_preset: datePreset,
-      access_token: token
-    }
-  });
+  const preset = ['today', 'last_30d', 'maximum'].includes(datePreset) ? datePreset : 'maximum';
+  const baseUrl = `${getGraphBaseUrl()}/${campaignId}/insights`;
 
-  return response.data?.data?.[0] || null;
+  const [summaryRes, dailyRes] = await Promise.all([
+    axios.get(baseUrl, {
+      params: {
+        fields: 'impressions,reach,spend,clicks,cpc,cpm,frequency,actions,cost_per_action_type',
+        date_preset: preset,
+        access_token: token
+      }
+    }),
+    axios.get(baseUrl, {
+      params: {
+        fields: 'date_start,impressions,reach,spend,clicks,actions',
+        date_preset: preset,
+        time_increment: 1,
+        access_token: token
+      }
+    }).catch(() => ({ data: { data: [] } }))
+  ]);
+
+  const summary = summaryRes.data?.data?.[0] || null;
+  const dailySeries = dailyRes.data?.data || [];
+  if (!summary && dailySeries.length === 0) return null;
+
+  return {
+    ...(summary || {}),
+    daily_series: dailySeries
+  };
 }
 
 /**

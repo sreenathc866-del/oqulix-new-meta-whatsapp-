@@ -534,26 +534,26 @@ router.post('/campaigns/:id/publish', async (req, res) => {
       return res.status(400).json({ error: 'Ad Account ID and Facebook Page ID are required to publish.' });
     }
 
-    // Step 1: Determine Meta Objective & Optimization Goal based on Destination
+    // Step 1: Determine Meta Objective, Optimization Goal & CTA based on Destination / Objective
     const destination = c.destinationType || 'WHATSAPP';
-    let metaObjective = c.objective || 'OUTCOME_LEADS';
-    let optimizationGoal = 'LEAD_GENERATION';
-    let destinationType = destination;
-
-    if (destination === 'WHATSAPP') {
-      // Native WhatsApp Message Engagement Campaign (Click-to-WhatsApp Engagement)
-      metaObjective = 'OUTCOME_ENGAGEMENT';
-      optimizationGoal = 'CONVERSATIONS';
-      destinationType = 'WHATSAPP';
-    } else if (destination === 'WEBSITE') {
-      metaObjective = 'OUTCOME_TRAFFIC';
-      optimizationGoal = 'LINK_CLICKS';
-      destinationType = 'WEBSITE';
-    } else if (destination === 'ENGAGEMENT') {
-      metaObjective = 'OUTCOME_ENGAGEMENT';
-      optimizationGoal = 'POST_ENGAGEMENT';
-      destinationType = 'UNDEFINED';
-    }
+    const objectiveMap = {
+      WHATSAPP: { metaObjective: 'OUTCOME_ENGAGEMENT', optimizationGoal: 'CONVERSATIONS', destinationType: 'WHATSAPP', defaultCta: 'WHATSAPP_MESSAGE' },
+      AWARENESS: { metaObjective: 'OUTCOME_AWARENESS', optimizationGoal: 'REACH', destinationType: 'WEBSITE', defaultCta: 'LEARN_MORE' },
+      WEBSITE: { metaObjective: 'OUTCOME_TRAFFIC', optimizationGoal: 'LINK_CLICKS', destinationType: 'WEBSITE', defaultCta: 'LEARN_MORE' },
+      ENGAGEMENT: { metaObjective: 'OUTCOME_ENGAGEMENT', optimizationGoal: 'POST_ENGAGEMENT', destinationType: 'UNDEFINED', defaultCta: 'LEARN_MORE' },
+      LEAD_GENERATION: { metaObjective: 'OUTCOME_LEADS', optimizationGoal: 'LEAD_GENERATION', destinationType: 'UNDEFINED', defaultCta: 'SIGN_UP' },
+      APP_PROMOTION: { metaObjective: 'OUTCOME_APP_PROMOTION', optimizationGoal: 'LINK_CLICKS', destinationType: 'WEBSITE', defaultCta: 'INSTALL_MOBILE_APP' },
+      SALES: { metaObjective: 'OUTCOME_SALES', optimizationGoal: 'LINK_CLICKS', destinationType: 'WEBSITE', defaultCta: 'SHOP_NOW' }
+    };
+    const mapped = objectiveMap[destination] || {
+      metaObjective: c.objective || 'OUTCOME_LEADS',
+      optimizationGoal: 'LEAD_GENERATION',
+      destinationType: destination,
+      defaultCta: 'LEARN_MORE'
+    };
+    const metaObjective = mapped.metaObjective;
+    const optimizationGoal = mapped.optimizationGoal;
+    const destinationType = mapped.destinationType;
 
     // Step 1: Create Meta Campaign
     const metaCamp = await metaAdsService.createCampaign(c.adAccountId, {
@@ -573,6 +573,7 @@ router.post('/campaigns/:id/publish', async (req, res) => {
       targeting: c.targeting,
       destinationType: destinationType,
       pageId: c.pageId,
+      whatsappPhoneNumber: c.whatsappPhoneNumber || envManager.getEnv('WHATSAPP_PHONE_NUMBER_ID', ''),
       startTime: c.startTime || undefined,
       endTime: c.endTime || undefined
     });
@@ -609,12 +610,13 @@ router.post('/campaigns/:id/publish', async (req, res) => {
       headline: c.headline,
       primaryText: c.primaryText,
       description: c.description,
-      callToActionType: c.callToActionType || (c.destinationType === 'WEBSITE' ? 'LEARN_MORE' : 'WHATSAPP_MESSAGE'),
+      callToActionType: c.callToActionType || mapped.defaultCta,
       whatsappPhoneNumber: c.whatsappPhoneNumber || envManager.getEnv('WHATSAPP_PHONE_NUMBER_ID', ''),
       websiteUrl: c.websiteUrl,
       leadGenFormId: c.leadGenFormId,
       welcomeMessage: c.welcomeMessage || '',
-      prefilledMessage: c.prefilledMessage || ''
+      prefilledMessage: c.prefilledMessage || '',
+      advantageMusic: Boolean(c.advantageMusic)
     });
 
     // Step 4: Create Meta Ad
@@ -835,7 +837,8 @@ router.get('/campaigns/:id/details', async (req, res) => {
       interests: (live?.interests && live.interests.length > 0) ? live.interests : storedInterests,
       linkUrl: live?.linkUrl || stored?.websiteUrl || '',
       welcomeMessage: stored?.welcomeMessage || '',
-      prefilledMessage: stored?.prefilledMessage || ''
+      prefilledMessage: stored?.prefilledMessage || '',
+      advantageMusic: Boolean(stored?.advantageMusic)
     };
 
     res.json({ success: true, details });
@@ -850,6 +853,7 @@ router.get('/campaigns/:id/details', async (req, res) => {
 router.get('/campaigns/:id/insights', async (req, res) => {
   try {
     const { id } = req.params;
+    const datePreset = ['today', 'last_30d', 'maximum'].includes(req.query.datePreset) ? req.query.datePreset : 'maximum';
     let metaCampaignId = id;
     let c = {};
 
@@ -868,7 +872,7 @@ router.get('/campaigns/:id/insights', async (req, res) => {
     let metaInsights = null;
     if (metaCampaignId) {
       try {
-        metaInsights = await metaAdsService.getCampaignInsights(metaCampaignId);
+        metaInsights = await metaAdsService.getCampaignInsights(metaCampaignId, datePreset);
       } catch (e) {
         console.warn('Meta Insights warning:', e.message);
       }
@@ -885,12 +889,16 @@ router.get('/campaigns/:id/insights', async (req, res) => {
 
     res.json({
       success: true,
+      datePreset,
+      dailyBudget: Number(c.dailyBudget || c.budget || 0) || 0,
       metaInsights: metaInsights || {
         spend: '0.00',
         impressions: '0',
         reach: '0',
         clicks: '0',
-        cpc: '0.00'
+        cpc: '0.00',
+        frequency: '0',
+        daily_series: []
       },
       attributedLeadsCount,
       campaign: c

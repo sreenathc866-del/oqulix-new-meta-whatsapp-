@@ -747,16 +747,26 @@
                                 <input type="text" id="camp-image-url" placeholder="Or paste public image/video URL..." style="width: 100%; padding: 6px 10px; border: 1px solid var(--border-color); border-radius: 6px;" oninput="updateAdPreview()">
                                 <div id="camp-media-upload-status" style="font-size: 0.76rem; color: var(--text-secondary); margin-top: 4px;"></div>
                             </div>
+                            <label style="display: flex; align-items: center; gap: 8px; padding: 8px 10px; border: 1px solid var(--border-color); border-radius: 6px; background: var(--bg-surface); cursor: pointer; font-size: 0.8rem; font-weight: 600;">
+                                <input type="checkbox" id="camp-advantage-music" onchange="updateAdPreview()" style="accent-color: #2563eb; width: 15px; height: 15px;">
+                                <span>🎵 Advantage+ Creative · Auto-add music (for Reels &amp; Stories)</span>
+                            </label>
                         </div>
 
                         <!-- Live Meta Ad Mockup Preview (Ad + WhatsApp Destination Switcher) -->
                         <div style="min-width: 0;">
-                            <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 6px;">
+                            <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 6px; flex-wrap: wrap;">
                                 <span style="font-size: 0.8rem; font-weight: 600; color: var(--text-secondary);">Ad preview</span>
                                 <div style="display: inline-flex; background: var(--bg-surface); border: 1px solid var(--border-color); border-radius: 6px; padding: 2px; gap: 2px;">
                                     <button type="button" id="preview-tab-ad" onclick="switchAdPreviewTab('ad')" style="border: none; background: #eff6ff; color: #2563eb; font-size: 0.74rem; font-weight: 700; padding: 3px 10px; border-radius: 4px; cursor: pointer;">Ad</button>
                                     <button type="button" id="preview-tab-dest" onclick="switchAdPreviewTab('destination')" style="border: none; background: transparent; color: var(--text-secondary); font-size: 0.74rem; font-weight: 700; padding: 3px 10px; border-radius: 4px; cursor: pointer;">Destination</button>
                                 </div>
+                            </div>
+                            <div id="preview-placement-bar" style="display: flex; gap: 4px; flex-wrap: wrap; margin-bottom: 6px;">
+                                <button type="button" class="ad-place-pill active" data-place="fb_feed" onclick="switchAdPlacementPreview('fb_feed')" style="border: 1px solid #2563eb; background: #eff6ff; color: #2563eb; font-size: 0.71rem; font-weight: 700; padding: 3px 8px; border-radius: 999px; cursor: pointer;">FB Feed</button>
+                                <button type="button" class="ad-place-pill" data-place="ig_feed" onclick="switchAdPlacementPreview('ig_feed')" style="border: 1px solid var(--border-color); background: var(--bg-surface); color: var(--text-secondary); font-size: 0.71rem; font-weight: 700; padding: 3px 8px; border-radius: 999px; cursor: pointer;">IG Feed</button>
+                                <button type="button" class="ad-place-pill" data-place="stories" onclick="switchAdPlacementPreview('stories')" style="border: 1px solid var(--border-color); background: var(--bg-surface); color: var(--text-secondary); font-size: 0.71rem; font-weight: 700; padding: 3px 8px; border-radius: 999px; cursor: pointer;">Stories</button>
+                                <button type="button" class="ad-place-pill" data-place="reels" onclick="switchAdPlacementPreview('reels')" style="border: 1px solid var(--border-color); background: var(--bg-surface); color: var(--text-secondary); font-size: 0.71rem; font-weight: 700; padding: 3px 8px; border-radius: 999px; cursor: pointer;">Reels</button>
                             </div>
                             <div id="preview-card-ad" style="border: 1px solid #d1d5db; border-radius: 8px; background: white; color: #111; overflow: hidden; box-shadow: 0 2px 4px rgba(0,0,0,0.05);">
                                 <div style="padding: 10px 12px; display: flex; align-items: center; gap: 8px; border-bottom: 1px solid #f3f4f6;">
@@ -776,9 +786,10 @@
                                         <div id="preview-headline" style="font-weight: 700; font-size: 0.9rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">Chat with us on WhatsApp</div>
                                         <div id="preview-desc" style="font-size: 0.75rem; color: #6b7280; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">Instant responses on WhatsApp</div>
                                     </div>
-                                    <button style="background: #25d366; color: white; border: none; padding: 6px 12px; border-radius: 4px; font-weight: 600; font-size: 0.8rem; display: flex; align-items: center; gap: 4px; flex-shrink: 0;">Send Message</button>
+                                    <button id="preview-cta-btn" type="button" style="background: #25d366; color: white; border: none; padding: 6px 12px; border-radius: 4px; font-weight: 600; font-size: 0.8rem; display: flex; align-items: center; gap: 4px; flex-shrink: 0;">Send Message</button>
                                 </div>
                             </div>
+                            <div id="preview-card-vertical" style="display: none;"></div>
                             <div id="preview-card-dest" style="display: none;"></div>
                         </div>
                     </div>
@@ -794,11 +805,15 @@
                     <!-- Destination & Placements -->
                     <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin-bottom: 1rem;">
                         <div>
-                            <label style="display: block; font-size: 0.8rem; font-weight: 600; margin-bottom: 4px;">Goal / Destination</label>
+                            <label style="display: block; font-size: 0.8rem; font-weight: 600; margin-bottom: 4px;">Campaign Objective &amp; Goal</label>
                             <select id="camp-destination" onchange="onDestinationChange(this.value)" style="width: 100%; padding: 8px 12px; border: 1px solid var(--border-color); border-radius: 6px; background: var(--bg-surface); color: var(--text-primary); font-weight: 600;">
-                                <option value="WHATSAPP">💬 Get WhatsApp Messages (Click-to-WhatsApp)</option>
-                                <option value="LEAD_GENERATION">📋 Meta Instant Lead Form (Get Leads)</option>
-                                <option value="WEBSITE">🌐 Website Visitors (Drive Traffic)</option>
+                                <option value="WHATSAPP">💬 Click-to-WhatsApp (Get WhatsApp Messages)</option>
+                                <option value="AWARENESS">📢 Awareness (Reach &amp; Brand Awareness)</option>
+                                <option value="WEBSITE">🌐 Traffic (Website / Link Clicks)</option>
+                                <option value="ENGAGEMENT">👍 Engagement (Post Likes, Comments &amp; Shares)</option>
+                                <option value="LEAD_GENERATION">📋 Leads (Meta Instant Lead Form)</option>
+                                <option value="APP_PROMOTION">📲 App Promotion (App Installs)</option>
+                                <option value="SALES">🛒 Sales (Conversions &amp; Purchases)</option>
                             </select>
                         </div>
                         <div>
@@ -2096,7 +2111,7 @@
         </div>
     </div>
 
-    <script src="app.js?v=69"></script>
+    <script src="app.js?v=72"></script>
     <script>
         if ('serviceWorker' in navigator) {
             window.addEventListener('load', () => {
