@@ -693,16 +693,6 @@ router.put('/campaigns/:id/live', async (req, res) => {
     invalidateAdsCache();
     res.json({ success: true, ...result });
   } catch (err) {
-    // Roll back orphan Meta campaign if AdSet/Creative/Ad creation failed
-    if (createdMetaCampaignId) {
-      const token = metaAdsService.getMetaAccessToken();
-      if (token) {
-        await axios.delete(`${metaAdsService.getGraphBaseUrl()}/${createdMetaCampaignId}`, {
-          params: { access_token: token }
-        }).catch(() => {});
-      }
-      invalidateAdsCache();
-    }
     const metaErr = err.response?.data?.error;
     const msg = metaErr?.error_user_msg || metaErr?.message || err.message;
     console.error('Meta Live Campaign Update Error:', err.response?.data || err.message);
