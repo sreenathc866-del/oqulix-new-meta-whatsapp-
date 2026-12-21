@@ -2777,6 +2777,10 @@ function openNewCampaignModal() {
     if (errBanner) errBanner.style.display = 'none';
     const destEl = document.getElementById('camp-destination');
     if (destEl) destEl.disabled = false;
+    const waSelEl = document.getElementById('camp-whatsapp-select');
+    if (waSelEl) waSelEl.disabled = false;
+    const waNumEl = document.getElementById('camp-whatsapp-number');
+    if (waNumEl) waNumEl.disabled = false;
     document.getElementById('campaign-modal').style.display = 'flex';
     uploadedAdImagePublicUrl = '';
     uploadedAdImageHash = '';
@@ -3117,6 +3121,10 @@ function closeCampaignModal() {
     if (errBanner) errBanner.style.display = 'none';
     const destEl = document.getElementById('camp-destination');
     if (destEl) destEl.disabled = false;
+    const waSelEl = document.getElementById('camp-whatsapp-select');
+    if (waSelEl) waSelEl.disabled = false;
+    const waNumEl = document.getElementById('camp-whatsapp-number');
+    if (waNumEl) waNumEl.disabled = false;
     document.getElementById('campaign-modal').style.display = 'none';
 }
 
@@ -3168,6 +3176,10 @@ async function editLiveCampaign(id) {
         }
         if (typeof onDestinationChange === 'function') onDestinationChange(dest);
         setVal('camp-whatsapp-number', d.whatsappPhoneNumber || '');
+        const waSelEl = document.getElementById('camp-whatsapp-select');
+        if (waSelEl) waSelEl.disabled = true; // Meta locks WhatsApp number after Ad Set is published
+        const waNumEl = document.getElementById('camp-whatsapp-number');
+        if (waNumEl) waNumEl.disabled = true;
         setVal('camp-website-url', d.linkUrl || '');
         setVal('camp-welcome-message', d.welcomeMessage || 'Hi! Please let us know how we can help you.');
         setVal('camp-prefilled-message', d.prefilledMessage || 'Hello! Can I get more info on this?');
@@ -3278,6 +3290,10 @@ function editCampaignDraft(id) {
     if (errBanner) errBanner.style.display = 'none';
     const destEl = document.getElementById('camp-destination');
     if (destEl) destEl.disabled = false;
+    const waSelEl = document.getElementById('camp-whatsapp-select');
+    if (waSelEl) waSelEl.disabled = false;
+    const waNumEl = document.getElementById('camp-whatsapp-number');
+    if (waNumEl) waNumEl.disabled = false;
     document.getElementById('campaign-modal').style.display = 'flex';
 
     const setVal = (elId, val) => {

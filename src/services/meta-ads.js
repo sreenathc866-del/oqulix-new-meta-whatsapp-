@@ -894,32 +894,11 @@ async function updateLiveCampaign(campaignId, updates = {}) {
     if (updates.endTime) {
       adSetPayload.end_time = updates.endTime;
     }
-    const cleanWaDigits = String(updates.whatsappPhoneNumber || '').replace(/[^0-9]/g, '');
-    const pageIdForAdSet = updates.pageId || firstAdSet?.promoted_object?.page_id || firstAd?.creative?.object_story_spec?.page_id;
-    if (cleanWaDigits && pageIdForAdSet && (updates.destinationType === 'WHATSAPP' || firstAdSet?.destination_type === 'WHATSAPP')) {
-      adSetPayload.promoted_object = {
-        page_id: pageIdForAdSet,
-        whatsapp_phone_number: cleanWaDigits
-      };
-    }
+    // Note: Meta locks promoted_object (conversion location / WhatsApp number) once an Ad Set is published.
     if (Object.keys(adSetPayload).length > 0) {
-      try {
-        await axios.post(`${graphBaseUrl}/${firstAdSet.id}`, adSetPayload, {
-          params: { access_token: token }
-        });
-      } catch (adSetErr) {
-        const errMsg = String(adSetErr.response?.data?.error?.message || '').toLowerCase();
-        if (adSetPayload.promoted_object && (errMsg.includes('promoted_object') || errMsg.includes('whatsapp_phone_number'))) {
-          delete adSetPayload.promoted_object;
-          if (Object.keys(adSetPayload).length > 0) {
-            await axios.post(`${graphBaseUrl}/${firstAdSet.id}`, adSetPayload, {
-              params: { access_token: token }
-            });
-          }
-        } else {
-          throw adSetErr;
-        }
-      }
+      await axios.post(`${graphBaseUrl}/${firstAdSet.id}`, adSetPayload, {
+        params: { access_token: token }
+      });
     }
   }
 
@@ -933,21 +912,24 @@ async function updateLiveCampaign(campaignId, updates = {}) {
       const destType = updates.destinationType || firstAdSet?.destination_type || 'WHATSAPP';
       const ctaType = destType === 'WHATSAPP' ? 'WHATSAPP_MESSAGE' : (destType === 'WEBSITE' ? 'LEARN_MORE' : 'WHATSAPP_MESSAGE');
 
+      const existingHash = existingOss.link_data?.image_hash || existingOss.video_data?.image_hash || undefined;
+      const lockedWaNum = firstAdSet?.promoted_object?.whatsapp_phone_number || updates.whatsappPhoneNumber || '';
+
       const creative = await createAdCreative(adAccountId, {
         name: `${updates.name || mc.name || 'Campaign'} - Creative (Updated)`,
         pageId,
         instagramActorId: updates.instagramActorId || existingOss.instagram_actor_id || null,
         mediaType: updates.mediaType || (updates.videoId ? 'VIDEO' : 'IMAGE'),
-        imageHash: updates.imageHash || undefined,
-        imageUrl: updates.imageUrl || undefined,
-        videoId: updates.videoId || undefined,
-        thumbnailHash: updates.thumbnailHash || undefined,
+        imageHash: updates.imageHash || existingHash,
+        imageUrl: (updates.imageHash || existingHash) ? undefined : (updates.imageUrl || undefined),
+        videoId: updates.videoId || existingOss.video_data?.video_id || undefined,
+        thumbnailHash: updates.thumbnailHash || existingOss.video_data?.image_hash || undefined,
         thumbnailUrl: updates.thumbnailUrl || undefined,
         headline: updates.headline || '',
         primaryText: updates.primaryText || '',
         description: updates.description || '',
         callToActionType: ctaType,
-        whatsappPhoneNumber: updates.whatsappPhoneNumber || '',
+        whatsappPhoneNumber: lockedWaNum,
         websiteUrl: updates.websiteUrl || '',
         welcomeMessage: updates.welcomeMessage || '',
         prefilledMessage: updates.prefilledMessage || '',
