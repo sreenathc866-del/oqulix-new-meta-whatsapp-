@@ -2226,6 +2226,7 @@ function renderCampaignsTable() {
                     actionBtns += `<button onclick="toggleCampaignStatus('${safeCampId}', 'ACTIVE', this)" style="background: #10b981; color: white; border: none; padding: 5px 12px; border-radius: 5px; cursor: pointer; font-size: 0.8rem; font-weight: 600; white-space: nowrap;">Resume</button>`;
                 }
                 actionBtns += `<button onclick="viewCampaignInsights('${safeCampId}')" style="background: transparent; color: #3b82f6; border: 1px solid #3b82f6; padding: 5px 10px; border-radius: 5px; cursor: pointer; font-size: 0.78rem; font-weight: 600; white-space: nowrap;">Insights</button>`;
+                actionBtns += `<button type="button" onclick="deleteLiveCampaign('${safeCampId}', this)" style="background: transparent; color: #ef4444; border: 1px solid #fca5a5; padding: 5px 10px; border-radius: 5px; cursor: pointer; font-size: 0.78rem; font-weight: 600; white-space: nowrap;" title="Delete this campaign from Meta Ads Manager">🗑️ Delete</button>`;
             }
 
             const rawBudget = c.dailyBudget !== undefined && c.dailyBudget !== null && c.dailyBudget !== '' ? c.dailyBudget : (c.budget || '500');
@@ -4602,6 +4603,45 @@ async function viewCampaignInsights(id, datePreset = 'maximum') {
     }
 }
 
+async function deleteLiveCampaign(id, btn) {
+    if (!id) return;
+    let shouldProceed = true;
+    try {
+        if (typeof window.confirm === 'function') {
+            shouldProceed = window.confirm('Are you sure you want to permanently delete this campaign from Meta Ads Manager? This cannot be undone.');
+        }
+    } catch (e) {
+        shouldProceed = true;
+    }
+    if (!shouldProceed) return;
+
+    if (btn) {
+        btn.disabled = true;
+        btn.innerText = 'Deleting...';
+    }
+
+    try {
+        const safeId = encodeURIComponent(String(id).trim());
+        const res = await fetch(`/api/ads/campaigns/${safeId}?live=1`, { method: 'DELETE' });
+        const data = await res.json();
+        if (data.success) {
+            await fetchAdCampaigns();
+        } else {
+            alert('Failed to delete Meta campaign: ' + (data.error || 'Unknown error'));
+            if (btn) {
+                btn.disabled = false;
+                btn.innerText = '🗑️ Delete';
+            }
+        }
+    } catch (e) {
+        alert('Failed to delete Meta campaign: ' + e.message);
+        if (btn) {
+            btn.disabled = false;
+            btn.innerText = '🗑️ Delete';
+        }
+    }
+}
+
 async function deleteCampaignDraft(id, btn) {
     if (!id) return;
     let shouldProceed = true;
@@ -6362,6 +6402,7 @@ window.validateLocationConflicts = validateLocationConflicts;
 window.closeCampaignModal = closeCampaignModal;
 window.approveCampaign = approveCampaign;
 window.deleteCampaignDraft = deleteCampaignDraft;
+window.deleteLiveCampaign = deleteLiveCampaign;
 window.publishCampaign = publishCampaign;
 window.toggleCampaignStatus = toggleCampaignStatus;
 function initNotificationButton() {

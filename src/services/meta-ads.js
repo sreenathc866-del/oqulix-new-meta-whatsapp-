@@ -1048,6 +1048,20 @@ async function getLeadDetails(leadgenId) {
   return response.data;
 }
 
+/**
+ * Delete a Campaign directly on Meta Graph API
+ */
+async function deleteCampaignOnMeta(campaignId) {
+  const token = getMetaAccessToken();
+  if (!token) throw new Error('META_ADS_ACCESS_TOKEN missing in .env');
+  if (!campaignId) throw new Error('campaignId is required');
+
+  const response = await axios.delete(`${getGraphBaseUrl()}/${campaignId}`, {
+    params: { access_token: token }
+  });
+  return response.data;
+}
+
 module.exports = {
   getGraphApiVersion,
   getGraphBaseUrl,
@@ -1068,6 +1082,7 @@ module.exports = {
   createAdCreative,
   createAd,
   updateLiveCampaign,
+  deleteCampaignOnMeta,
   updateCampaignStatus,
   getCampaignInsights,
   getLeadDetails,

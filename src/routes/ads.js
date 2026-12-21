@@ -478,11 +478,45 @@ router.put('/campaigns/:id', async (req, res) => {
 router.delete('/campaigns/:id', async (req, res) => {
   try {
     const { id } = req.params;
-    await db.collection('ad_campaigns').doc(id).delete();
+    const isLiveQuery = req.query.live === '1';
+    let deletedFromMeta = false;
+    let metaCampaignId = isLiveQuery ? id : null;
+
+    const docRef = db.collection('ad_campaigns').doc(id);
+    const docSnap = await docRef.get().catch(() => null);
+    if (docSnap && docSnap.exists) {
+      const data = docSnap.data() || {};
+      if (data.meta_campaign_id) {
+        metaCampaignId = data.meta_campaign_id;
+      }
+      await docRef.delete();
+    }
+
+    // If it's a published Meta campaign (or linked to one), delete from Meta Ads Manager too
+    if (metaCampaignId) {
+      await metaAdsService.deleteCampaignOnMeta(metaCampaignId);
+      deletedFromMeta = true;
+
+      // Also clean up any Firestore doc matching meta_campaign_id
+      try {
+        const linkedSnap = await db.collection('ad_campaigns').where('meta_campaign_id', '==', metaCampaignId).get();
+        await Promise.all(linkedSnap.docs.map(d => d.ref.delete()));
+      } catch (_) {}
+    }
+
     invalidateAdsCache();
-    res.json({ success: true, message: 'Campaign draft deleted successfully.' });
+    res.json({
+      success: true,
+      deletedFromMeta,
+      message: deletedFromMeta
+        ? 'Campaign deleted from Meta Ads Manager and local records.'
+        : 'Campaign draft deleted successfully.'
+    });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    const metaErr = err.response?.data?.error;
+    const msg = metaErr?.error_user_msg || metaErr?.message || err.message;
+    console.error('Campaign Delete Error:', err.response?.data || err.message);
+    res.status(500).json({ error: msg });
   }
 });
 
