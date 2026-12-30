@@ -152,13 +152,16 @@ function buildCustomerMemoryBlock(lead) {
  * @param {Object|null} lead - Optional existing lead record for persistent conversation memory.
  * @returns {Promise<Object>} - Contains { response_text, lead_data }
  */
-async function generateWhatsAppResponse(incomingMessage, context, conversationHistory = [], audioData = null, lead = null) {
+async function generateWhatsAppResponse(incomingMessage, context, conversationHistory = [], audioData = null, lead = null, overrideProfile = null, campaignContext = null) {
   try {
-    const activeProfile = getActiveProfile();
+    const activeProfile = overrideProfile || getActiveProfile();
     const businessTitle = activeProfile?.businessName || activeProfile?.name || 'the company';
     const trainingInstructions = activeProfile?.instructions || `Represent ${businessTitle} professionally on WhatsApp.`;
     const memoryBlock = buildCustomerMemoryBlock(lead);
     const isOngoingChat = Array.isArray(conversationHistory) && conversationHistory.length > 0;
+    const campaignBlock = campaignContext && (campaignContext.campaignName || campaignContext.leadType || campaignContext.welcomeMessage || campaignContext.adHeadline)
+      ? `\nCAMPAIGN & WELCOME CONTEXT:\n${campaignContext.campaignName ? `- Campaign: ${campaignContext.campaignName}\n` : ''}${campaignContext.leadType ? `- Lead Category: ${campaignContext.leadType} (tailor your tone and answers specifically for a ${campaignContext.leadType} inquiry)\n` : ''}${campaignContext.adHeadline ? `- Ad Headline: ${campaignContext.adHeadline}\n` : ''}${campaignContext.welcomeMessage ? `- Ad Welcome Message Already Shown to User: "${campaignContext.welcomeMessage}"\n` : ''}`
+      : '';
 
     const systemInstruction = `${SENIOR_SALES_EXECUTIVE_CORE_PROMPT}
 
@@ -167,7 +170,7 @@ ACTIVE BUSINESS & PRODUCT KNOWLEDGE (PRIMARY SOURCE OF TRUTH)
 Company / Brand: ${businessTitle}
 ==================================================
 ${trainingInstructions}
-${context ? `\nADDITIONAL VERIFIED COMPANY KNOWLEDGE BASE:\n${context}\n` : ''}${memoryBlock}
+${campaignBlock}${context ? `\nADDITIONAL VERIFIED COMPANY KNOWLEDGE BASE:\n${context}\n` : ''}${memoryBlock}
 CONVERSATION STATE:
 - Ongoing conversation: ${isOngoingChat ? 'YES — Do NOT repeat greetings or re-introduce yourself; continue naturally.' : 'NO — First message from this customer; greet warmly in their language and ask 1 simple understanding question.'}
 

@@ -1,10 +1,13 @@
 const { db, bucket } = require('./firebase');
 const { searchOqulixKnowledge } = require('../rag/search');
 const { generateWhatsAppResponse } = require('../ai/whatsapp-gemini');
-const { getActiveProfile } = require('./ai-profiles');
+const { getActiveProfile, getProfile, listProfiles } = require('./ai-profiles');
 const { sendSystemAlert } = require('./alert-notifier');
 const envManager = require('../config/env-manager');
 const axios = require('axios');
+const fs = require('fs');
+const path = require('path');
+const FormData = require('form-data');
 
 const WHATSAPP_ENV_KEYS = [
   'WHATSAPP_ACCESS_TOKEN',
@@ -100,16 +103,81 @@ envManager.onEnvChange((event) => {
 });
 
 /**
+ * Resolves a local public file path for /images/... or /uploads/... URLs.
+ */
+function resolveLocalPublicFile(mediaUrl) {
+  if (!mediaUrl || typeof mediaUrl !== 'string') return null;
+  let pathname = mediaUrl.trim();
+  try {
+    if (/^https?:\/\//i.test(pathname)) {
+      pathname = new URL(pathname).pathname;
+    }
+  } catch (_) {}
+  pathname = decodeURIComponent(pathname.split('?')[0]);
+  if (!pathname.startsWith('/images/') && !pathname.startsWith('/uploads/')) {
+    return null;
+  }
+  const publicRoot = path.resolve(process.cwd(), 'public');
+  const fullPath = path.resolve(publicRoot, pathname.replace(/^\/+/, ''));
+  if (!fullPath.startsWith(publicRoot) || !fs.existsSync(fullPath)) {
+    return null;
+  }
+  return fullPath;
+}
+
+/**
+ * Uploads an in-memory Buffer directly to Meta WhatsApp Cloud API /{phoneId}/media.
+ */
+async function uploadBufferMediaToMeta(buffer, mimeType, filename = 'media.bin') {
+  const { token: WHATSAPP_TOKEN, phoneId: WHATSAPP_PHONE_ID, graphBaseUrl } = getWhatsAppConfig();
+  if (!WHATSAPP_TOKEN || !WHATSAPP_PHONE_ID) {
+    return { ok: false, mediaId: null, error: 'WHATSAPP_ACCESS_TOKEN or WHATSAPP_PHONE_NUMBER_ID missing in .env' };
+  }
+  try {
+    const cleanMime = String(mimeType || 'application/octet-stream').split(';')[0].trim();
+    const form = new FormData();
+    form.append('messaging_product', 'whatsapp');
+    form.append('type', cleanMime);
+    form.append('file', buffer, { filename: filename || 'media.bin', contentType: cleanMime });
+
+    const response = await axios.post(
+      `${graphBaseUrl}/${WHATSAPP_PHONE_ID}/media`,
+      form,
+      {
+        headers: {
+          Authorization: `Bearer ${WHATSAPP_TOKEN}`,
+          ...form.getHeaders()
+        },
+        maxBodyLength: Infinity,
+        maxContentLength: Infinity
+      }
+    );
+    const mediaId = response.data?.id || null;
+    if (!mediaId) {
+      return { ok: false, mediaId: null, error: 'Meta media upload did not return a media ID' };
+    }
+    return { ok: true, mediaId, error: null };
+  } catch (error) {
+    const errObj = error.response?.data?.error;
+    const errMsg = errObj?.error_user_msg || errObj?.message || error.message;
+    console.error('[WhatsApp] Direct buffer media upload failed:', error.response?.data || error.message);
+    return { ok: false, mediaId: null, error: errMsg };
+  }
+}
+
+/**
  * Sends a message back to the customer via WhatsApp Cloud API
  */
-async function sendWhatsAppMessage(to, text) {
+async function sendWhatsAppMessage(to, text, options = {}) {
+  const detailed = Boolean(options && options.detailed);
   const { token: WHATSAPP_TOKEN, phoneId: WHATSAPP_PHONE_ID, graphBaseUrl } = getWhatsAppConfig();
 
   console.log(`[WhatsApp] Sending message to ${to}: "${text}"`);
   
   if (!WHATSAPP_TOKEN || !WHATSAPP_PHONE_ID) {
-    console.warn('[WhatsApp] Warning: WHATSAPP_ACCESS_TOKEN or WHATSAPP_PHONE_NUMBER_ID missing in .env. Add them to send live outbound messages to WhatsApp customers.');
-    return null;
+    const missingMsg = 'WHATSAPP_ACCESS_TOKEN or WHATSAPP_PHONE_NUMBER_ID missing in .env';
+    console.warn(`[WhatsApp] Warning: ${missingMsg}. Add them to send live outbound messages to WhatsApp customers.`);
+    return detailed ? { ok: false, wamid: null, error: missingMsg } : null;
   }
 
   try {
@@ -129,19 +197,20 @@ async function sendWhatsAppMessage(to, text) {
         }
       }
     );
-    const wamid = response.data?.messages?.[0]?.id;
+    const wamid = response.data?.messages?.[0]?.id || null;
     console.log('[WhatsApp] Outbound message sent successfully! Response ID:', wamid);
-    return wamid;
+    return detailed ? { ok: true, wamid, error: null } : wamid;
   } catch (error) {
-    const errMsg = error.response?.data?.error?.message || error.message;
+    const errObj = error.response?.data?.error;
+    const errMsg = errObj?.error_user_msg || errObj?.message || error.message;
     console.error('[WhatsApp] Failed to send message:', error.response?.data || error.message);
     sendSystemAlert({
       category: 'META',
       title: 'WhatsApp Cloud API Message Failed',
       message: errMsg,
-      details: `Recipient: ${to}\nCode: ${error.response?.data?.error?.code || 'N/A'}`
+      details: `Recipient: ${to}\nCode: ${errObj?.code || 'N/A'}`
     }).catch(() => {});
-    return null;
+    return detailed ? { ok: false, wamid: null, error: errMsg } : null;
   }
 }
 
@@ -149,24 +218,76 @@ async function sendWhatsAppMessage(to, text) {
  * Sends media back to the customer via WhatsApp Cloud API
  * type can be 'image', 'video', 'audio', 'document'
  */
-async function sendWhatsAppMedia(to, type, mediaUrl) {
+async function sendWhatsAppMedia(to, type, mediaUrl, options = {}) {
+  const {
+    mediaBuffer = null,
+    mediaMimeType = '',
+    mediaFilename = '',
+    isVoiceNote = false,
+    detailed = false
+  } = (options && typeof options === 'object') ? options : {};
   const { token: WHATSAPP_TOKEN, phoneId: WHATSAPP_PHONE_ID, graphBaseUrl } = getWhatsAppConfig();
 
-  console.log(`[WhatsApp] Sending ${type} to ${to}: ${mediaUrl}`);
+  console.log(`[WhatsApp] Sending ${type} to ${to}: ${mediaUrl || mediaFilename}`);
   
   if (!WHATSAPP_TOKEN || !WHATSAPP_PHONE_ID) {
-    console.warn('[WhatsApp] Warning: WHATSAPP_ACCESS_TOKEN or WHATSAPP_PHONE_NUMBER_ID missing in .env.');
-    return null;
+    const missingMsg = 'WHATSAPP_ACCESS_TOKEN or WHATSAPP_PHONE_NUMBER_ID missing in .env';
+    console.warn(`[WhatsApp] Warning: ${missingMsg}.`);
+    return detailed ? { ok: false, wamid: null, error: missingMsg } : null;
   }
 
   try {
+    let bufferToUpload = mediaBuffer;
+    let uploadMime = mediaMimeType;
+    let uploadName = mediaFilename;
+
+    if (!bufferToUpload && mediaUrl) {
+      const localPath = resolveLocalPublicFile(mediaUrl);
+      if (localPath) {
+        bufferToUpload = fs.readFileSync(localPath);
+        uploadName = uploadName || path.basename(localPath);
+        const ext = path.extname(localPath).toLowerCase();
+        const mimeMap = {
+          '.ogg': 'audio/ogg',
+          '.opus': 'audio/ogg',
+          '.mp3': 'audio/mpeg',
+          '.m4a': 'audio/mp4',
+          '.mp4': 'video/mp4',
+          '.jpg': 'image/jpeg',
+          '.jpeg': 'image/jpeg',
+          '.png': 'image/png',
+          '.webp': 'image/webp',
+          '.pdf': 'application/pdf'
+        };
+        uploadMime = uploadMime || mimeMap[ext] || 'application/octet-stream';
+      }
+    }
+
     const payload = {
       messaging_product: "whatsapp",
       recipient_type: "individual",
       to: to,
-      type: type,
+      type: type
     };
-    payload[type] = { link: mediaUrl };
+
+    if (bufferToUpload) {
+      const uploaded = await uploadBufferMediaToMeta(bufferToUpload, uploadMime, uploadName || `${type}.bin`);
+      if (!uploaded.ok || !uploaded.mediaId) {
+        return detailed ? { ok: false, wamid: null, error: uploaded.error || 'Media upload to Meta failed' } : null;
+      }
+      payload[type] = { id: uploaded.mediaId };
+    } else {
+      payload[type] = { link: mediaUrl };
+    }
+
+    const isOggOpus = type === 'audio' && (
+      /audio\/ogg/i.test(uploadMime || '') ||
+      /\.ogg$/i.test(uploadName || '') ||
+      /\.ogg(\?|$)/i.test(mediaUrl || '')
+    );
+    if (type === 'audio' && isVoiceNote && isOggOpus) {
+      payload.audio.voice = true;
+    }
 
     const response = await axios.post(
       `${graphBaseUrl}/${WHATSAPP_PHONE_ID}/messages`,
@@ -178,19 +299,20 @@ async function sendWhatsAppMedia(to, type, mediaUrl) {
         }
       }
     );
-    const wamid = response.data?.messages?.[0]?.id;
+    const wamid = response.data?.messages?.[0]?.id || null;
     console.log(`[WhatsApp] Outbound ${type} sent successfully! Response ID:`, wamid);
-    return wamid;
+    return detailed ? { ok: true, wamid, error: null } : wamid;
   } catch (error) {
-    const errMsg = error.response?.data?.error?.message || error.message;
+    const errObj = error.response?.data?.error;
+    const errMsg = errObj?.error_user_msg || errObj?.message || error.message;
     console.error(`[WhatsApp] Failed to send ${type}:`, error.response?.data || error.message);
     sendSystemAlert({
       category: 'META',
       title: `WhatsApp Cloud API ${type} Delivery Failed`,
       message: errMsg,
-      details: `Recipient: ${to}\nURL: ${mediaUrl}`
+      details: `Recipient: ${to}\nURL: ${mediaUrl || mediaFilename}`
     }).catch(() => {});
-    return null;
+    return detailed ? { ok: false, wamid: null, error: errMsg } : null;
   }
 }
 
@@ -317,6 +439,97 @@ async function downloadWhatsAppMedia(mediaId) {
 /**
  * Process an incoming WhatsApp message.
  */
+async function resolveCampaignAndProfileForIncoming({ referralData, incomingMessage, lead }) {
+  let matchedCampaign = null;
+  try {
+    const campsSnap = await db.collection('ad_campaigns').get();
+    const campaigns = campsSnap.docs.map(d => ({ id: d.id, ...d.data() }));
+    const adId = referralData?.source_id ? String(referralData.source_id) : '';
+    const refHeadline = String(referralData?.headline || '').trim().toLowerCase();
+    const refBody = String(referralData?.body || '').trim().toLowerCase();
+    const msgLower = String(incomingMessage || '').trim().toLowerCase();
+
+    if (adId) {
+      matchedCampaign = campaigns.find(c => String(c.meta_ad_id || '') === adId) || null;
+    }
+    if (!matchedCampaign && lead?.campaign_id) {
+      matchedCampaign = campaigns.find(c => c.id === lead.campaign_id || String(c.meta_campaign_id || '') === String(lead.campaign_id)) || null;
+    }
+    if (!matchedCampaign && msgLower) {
+      matchedCampaign = campaigns.find(c => {
+        const pre = String(c.prefilledMessage || '').trim().toLowerCase();
+        return pre && pre.length >= 10 && (msgLower === pre || msgLower.includes(pre) || pre.includes(msgLower));
+      }) || null;
+    }
+    if (!matchedCampaign && (refHeadline || refBody)) {
+      matchedCampaign = campaigns.find(c => {
+        const h = String(c.headline || '').trim().toLowerCase();
+        const n = String(c.name || '').trim().toLowerCase();
+        return (h && refHeadline && (refHeadline.includes(h) || h.includes(refHeadline))) ||
+               (n && refHeadline && refHeadline.includes(n));
+      }) || null;
+    }
+  } catch (e) {
+    console.warn('[WhatsApp] Campaign match lookup skipped:', e.message);
+  }
+
+  const combinedText = [
+    matchedCampaign?.leadType && matchedCampaign.leadType !== 'AUTO' ? matchedCampaign.leadType : '',
+    matchedCampaign?.name || '',
+    matchedCampaign?.headline || '',
+    matchedCampaign?.welcomeMessage || '',
+    referralData?.headline || '',
+    referralData?.body || '',
+    incomingMessage || '',
+    lead?.ad_headline || ''
+  ].join(' ').toLowerCase();
+
+  let leadType = (lead?.lead_type && ['DISTRIBUTOR', 'CLIENT'].includes(String(lead.lead_type).toUpperCase()))
+    ? String(lead.lead_type).toUpperCase()
+    : '';
+  if (matchedCampaign?.leadType && ['DISTRIBUTOR', 'CLIENT'].includes(String(matchedCampaign.leadType).toUpperCase())) {
+    leadType = String(matchedCampaign.leadType).toUpperCase();
+  } else if (!leadType) {
+    if (/\b(distributor|distributorship|dealer|dealership|franchise|reseller)\b/i.test(combinedText)) {
+      leadType = 'DISTRIBUTOR';
+    } else if (referralData || matchedCampaign || /\b(clinic|hospital|patient|therapy|offer|price|demo|client)\b/i.test(combinedText)) {
+      leadType = 'CLIENT';
+    }
+  }
+
+  const hasManualOverride = Boolean(lead && lead.ai_profile_manual === true && lead.ai_profile_id);
+  let targetProfile = null;
+  if (hasManualOverride) {
+    targetProfile = getProfile(lead.ai_profile_id) || null;
+  }
+  if (!targetProfile && matchedCampaign?.aiProfileId) {
+    targetProfile = getProfile(matchedCampaign.aiProfileId);
+  }
+  if (!targetProfile && lead?.ai_profile_id) {
+    targetProfile = getProfile(lead.ai_profile_id);
+  }
+  if (!targetProfile && leadType === 'DISTRIBUTOR') {
+    const allProfs = listProfiles();
+    const distProf = allProfs.find(p => /distributor|dealer|b2b/i.test(`${p.id} ${p.name} ${p.description || ''}`));
+    if (distProf) targetProfile = getProfile(distProf.id);
+  }
+  if (!targetProfile) {
+    targetProfile = getActiveProfile();
+  }
+  const profile = targetProfile;
+
+  const campaignContext = (matchedCampaign || referralData || leadType)
+    ? {
+        campaignName: matchedCampaign?.name || '',
+        leadType: leadType || '',
+        welcomeMessage: matchedCampaign?.welcomeMessage || lead?.campaign_welcome_message || '',
+        adHeadline: referralData?.headline || matchedCampaign?.headline || lead?.ad_headline || ''
+      }
+    : null;
+
+  return { profile, leadType, matchedCampaign, campaignContext };
+}
+
 async function processIncomingWhatsApp(phoneNumber, customerName, msgObject, messageId) {
   let incomingMessage = "";
   let audioData = null;
@@ -463,12 +676,29 @@ async function processIncomingWhatsApp(phoneNumber, customerName, msgObject, mes
       const currentUnread = Number(lead.unread_count || 0);
       const baselineScore = resolveLegacyScore(lead);
       const baselineTier = getScoreTier(baselineScore);
+      const routing = await resolveCampaignAndProfileForIncoming({ referralData, incomingMessage, lead });
       const leadUpdates = {
         unread_count: currentUnread + 1,
         last_message: incomingMessage.startsWith('[Voice Message]') ? '🎤 Voice Note' : (incomingMessage.length > 50 ? incomingMessage.substring(0, 50) + '...' : incomingMessage),
         last_message_sender: 'customer',
         updated_at: msgTimestamp
       };
+      if (routing.leadType) {
+        leadUpdates.lead_type = routing.leadType;
+        lead.lead_type = routing.leadType;
+      }
+      if (routing.profile?.id) {
+        leadUpdates.ai_profile_id = routing.profile.id;
+        lead.ai_profile_id = routing.profile.id;
+      }
+      if (routing.matchedCampaign?.id) {
+        leadUpdates.campaign_id = routing.matchedCampaign.meta_campaign_id || routing.matchedCampaign.id;
+        lead.campaign_id = leadUpdates.campaign_id;
+        if (routing.matchedCampaign.welcomeMessage) {
+          leadUpdates.campaign_welcome_message = routing.matchedCampaign.welcomeMessage;
+          lead.campaign_welcome_message = routing.matchedCampaign.welcomeMessage;
+        }
+      }
       if (isGenericLeadName(lead.customer_name) && !isGenericLeadName(customerName)) {
         leadUpdates.customer_name = String(customerName).trim();
         lead.customer_name = leadUpdates.customer_name;
@@ -577,8 +807,9 @@ async function processIncomingWhatsApp(phoneNumber, customerName, msgObject, mes
     markMessageAsRead(messageId).catch(() => {});
   }
 
-  // Check active AI training profile
-  const activeProfile = getActiveProfile();
+  // Resolve campaign-specific AI training profile (falls back to active AI profile)
+  const resolvedRouting = await resolveCampaignAndProfileForIncoming({ referralData, incomingMessage, lead });
+  const activeProfile = resolvedRouting.profile || getActiveProfile();
   if (!activeProfile) {
     console.log(`[WhatsApp] All AI training profiles are currently PAUSED. Skipping AI auto-reply for ${phoneNumber}.`);
     return;
@@ -654,9 +885,17 @@ async function processIncomingWhatsApp(phoneNumber, customerName, msgObject, mes
     context = await searchOqulixKnowledge(incomingMessage);
   }
 
-  // 3. Gemini AI Response & Lead Qualification (with full conversation memory & Senior Sales Executive persona)
-  console.log(`[WhatsApp] Generating AI response using active profile "${activeProfile.name}"...`);
-  const aiResult = await generateWhatsAppResponse(incomingMessage, context, formattedHistory, audioData, lead);
+  // 3. Gemini AI Response & Lead Qualification (with full conversation memory & campaign-specific AI profile)
+  console.log(`[WhatsApp] Generating AI response using profile "${activeProfile.name}" (leadType=${resolvedRouting.leadType || 'AUTO'})...`);
+  const aiResult = await generateWhatsAppResponse(
+    incomingMessage,
+    context,
+    formattedHistory,
+    audioData,
+    lead,
+    activeProfile,
+    resolvedRouting.campaignContext
+  );
   
   const responseText = aiResult.response_text;
   const leadData = aiResult.lead_data || {};
@@ -767,7 +1006,7 @@ async function processIncomingWhatsApp(phoneNumber, customerName, msgObject, mes
 }
 
 /**
- * Notifies the sales team about a High Score (75+) lead.
+ * Notifies the sales team about a High Score (75+) or immediate-contact lead.
  */
 function notifySalesTeam(leadData, lastMessage) {
   console.log(`\n=========================================`);
@@ -784,15 +1023,43 @@ function notifySalesTeam(leadData, lastMessage) {
   console.log(`"${lastMessage}"`);
   console.log(`\n⚡ Recommended action: Contact immediately.`);
   console.log(`=========================================\n`);
-  
-  // Here you can add logic to send an Email via SendGrid, a Slack webhook, 
-  // or a WhatsApp message to the sales manager.
+
+  // Skip dispatching if a verified payment alert already triggered on this message
+  if (leadData.payment_verified === true) {
+    return;
+  }
+
+  const scoreVal = normalizeLeadScore(leadData.lead_score, 0);
+  const scoreTier = leadData.score_tier || getScoreTier(scoreVal);
+  const customerName = leadData.customer_name || 'Unknown Customer';
+  const detailsLines = [
+    `Phone: ${leadData.phone_number || 'N/A'}`,
+    `Score: ${scoreVal}/100 (${scoreTier})`,
+    leadData.business_type ? `Business: ${leadData.business_type}` : '',
+    leadData.service_required ? `Interest: ${leadData.service_required}` : '',
+    leadData.budget ? `Budget: ${leadData.budget}` : '',
+    leadData.timeline ? `Timeline: ${leadData.timeline}` : '',
+    lastMessage ? `Message: "${String(lastMessage).slice(0, 300)}"` : ''
+  ].filter(Boolean).join('\n');
+
+  sendSystemAlert({
+    category: 'SALES',
+    subType: 'LEAD',
+    title: '📞 Customer Needs Immediate Contact!',
+    message: `${customerName} (${leadData.phone_number || 'No phone'}) is ready for immediate follow-up (${scoreVal}/100 · ${scoreTier}).`,
+    details: detailsLines,
+    dedupeKeyOverride: 'SALES:LEAD:' + (leadData.id || leadData.phone_number)
+  }).catch((err) => {
+    console.warn('[WhatsApp] Sales immediate-contact alert failed:', err.message);
+  });
 }
 
 module.exports = {
   processIncomingWhatsApp,
   sendWhatsAppMessage,
   sendWhatsAppMedia,
+  uploadBufferMediaToMeta,
+  resolveLocalPublicFile,
   recallWhatsAppMessage,
   getWhatsAppConfig,
   setDetectedBaseUrl

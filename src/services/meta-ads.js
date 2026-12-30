@@ -130,7 +130,7 @@ async function getPagesAndInstagramAccounts() {
 
   const response = await axios.get(`${graphBaseUrl}/me/accounts`, {
     params: {
-      fields: 'id,name,phone,access_token,category,instagram_business_account{id,username,profile_picture_url},whatsapp_business_account{id,name}',
+      fields: 'id,name,phone,access_token,category,instagram_business_account{id,username,profile_picture_url},connected_instagram_account{id,username,profile_picture_url},whatsapp_business_account{id,name}',
       access_token: token
     }
   });
@@ -189,9 +189,78 @@ async function getPagesAndInstagramAccounts() {
     }
 
     page.whatsapp_numbers = numbersList;
+
+    // Resolve Instagram Actor ID & connection type for Advantage+ / Instagram placements
+    let resolvedIgId = '';
+    let igConnType = 'none';
+    if (page.instagram_business_account?.id) {
+      resolvedIgId = String(page.instagram_business_account.id);
+      igConnType = 'business';
+    } else if (page.connected_instagram_account?.id) {
+      resolvedIgId = String(page.connected_instagram_account.id);
+      igConnType = 'connected';
+    } else if (page.access_token) {
+      try {
+        const igRes = await axios.get(`${graphBaseUrl}/${page.id}`, {
+          params: {
+            fields: 'instagram_accounts{id,username},page_backed_instagram_accounts{id}',
+            access_token: page.access_token
+          }
+        });
+        const igData = igRes.data || {};
+        if (igData.instagram_accounts?.data?.[0]?.id) {
+          resolvedIgId = String(igData.instagram_accounts.data[0].id);
+          igConnType = 'page_instagram';
+          page.instagram_account_fallback = igData.instagram_accounts.data[0];
+        } else if (igData.page_backed_instagram_accounts?.data?.[0]?.id) {
+          resolvedIgId = String(igData.page_backed_instagram_accounts.data[0].id);
+          igConnType = 'page_backed';
+          page.page_backed_instagram_account = igData.page_backed_instagram_accounts.data[0];
+        }
+      } catch (_) {}
+    }
+    page.resolved_instagram_actor_id = resolvedIgId || null;
+    page.instagram_connection_type = igConnType;
   }));
 
   return pages;
+}
+
+/**
+ * Resolve the best Instagram Actor ID for a given Facebook Page ID.
+ */
+async function resolvePageInstagramActorId(pageId) {
+  if (!pageId) return null;
+  const token = getMetaAccessToken();
+  if (!token) return null;
+  const graphBaseUrl = getGraphBaseUrl();
+
+  try {
+    const pages = await getPagesAndInstagramAccounts();
+    const match = pages.find((p) => String(p.id) === String(pageId));
+    if (match?.resolved_instagram_actor_id) {
+      return String(match.resolved_instagram_actor_id);
+    }
+  } catch (_) {}
+
+  try {
+    const res = await axios.get(`${graphBaseUrl}/${pageId}`, {
+      params: {
+        fields: 'instagram_business_account{id},connected_instagram_account{id},instagram_accounts{id},page_backed_instagram_accounts{id}',
+        access_token: token
+      }
+    });
+    const d = res.data || {};
+    const id =
+      d.instagram_business_account?.id ||
+      d.connected_instagram_account?.id ||
+      d.instagram_accounts?.data?.[0]?.id ||
+      d.page_backed_instagram_accounts?.data?.[0]?.id ||
+      null;
+    return id ? String(id) : null;
+  } catch (_) {
+    return null;
+  }
 }
 
 /**
@@ -353,6 +422,27 @@ function extractCreativeDetails(creative) {
     videoData.call_to_action?.value?.link ||
     '';
 
+  let welcomeMessage = '';
+  let prefilledMessage = '';
+  const rawPwm =
+    linkData.page_welcome_message ||
+    videoData.page_welcome_message ||
+    oss.page_welcome_message ||
+    creative.page_welcome_message ||
+    '';
+  if (rawPwm) {
+    try {
+      const pwm = typeof rawPwm === 'string' ? JSON.parse(rawPwm) : rawPwm;
+      welcomeMessage = pwm?.text_format?.message?.text || '';
+      prefilledMessage =
+        pwm?.text_format?.message?.autofill_message?.content ||
+        pwm?.autofill_message?.content ||
+        pwm?.text_format?.autofill_message?.text ||
+        pwm?.text_format?.message?.ice_breakers?.[0]?.title ||
+        '';
+    } catch (_) {}
+  }
+
   return {
     posterUrl,
     thumbnailUrl,
@@ -361,6 +451,8 @@ function extractCreativeDetails(creative) {
     description,
     callToActionType,
     linkUrl,
+    welcomeMessage,
+    prefilledMessage,
     videoId: videoData.video_id || '',
     isVideo: Boolean(videoData.video_id)
   };
@@ -542,7 +634,7 @@ async function createAdSet(adAccountId, {
       geo_locations: { countries: ['IN'] },
       age_min: 18,
       age_max: 65,
-      publisher_platforms: ['facebook', 'instagram']
+      targeting_automation: { advantage_audience: 1 }
     }
   };
 
@@ -635,7 +727,7 @@ async function createAdCreative(adAccountId, {
       landing_screen_type: 'welcome_message',
       media_type: 'text',
       text_format: {
-        customer_action_type: cleanPrefilled ? 'autofill_message' : 'ice_breakers',
+        customer_action_type: 'autofill_message',
         message: msgObj
       }
     });
@@ -666,6 +758,9 @@ async function createAdCreative(adAccountId, {
       page_id: pageId,
       video_data: videoData
     };
+    if (instagramActorId) {
+      objectStorySpec.instagram_user_id = String(instagramActorId);
+    }
   } else {
     const linkData = {
       message: primaryText,
@@ -697,6 +792,9 @@ async function createAdCreative(adAccountId, {
       page_id: pageId,
       link_data: linkData
     };
+    if (instagramActorId) {
+      objectStorySpec.instagram_user_id = String(instagramActorId);
+    }
   }
 
   const payload = {
@@ -705,11 +803,22 @@ async function createAdCreative(adAccountId, {
   };
 
   if (advantageMusic) {
-    payload.degrees_of_freedom_spec = {
-      creative_features_spec: {
-        audio: { enroll_status: 'OPT_IN' }
-      }
-    };
+    if (!objectStorySpec.video_data) {
+      payload.degrees_of_freedom_spec = {
+        creative_features_spec: {
+          audio: { enroll_status: 'OPT_IN' },
+          image_templates: { enroll_status: 'OPT_IN' },
+          image_touchups: { enroll_status: 'OPT_IN' },
+          text_optimizations: { enroll_status: 'OPT_IN' }
+        }
+      };
+    } else {
+      payload.degrees_of_freedom_spec = {
+        creative_features_spec: {
+          audio: { enroll_status: 'OPT_IN' }
+        }
+      };
+    }
   }
 
   let response;
@@ -719,15 +828,16 @@ async function createAdCreative(adAccountId, {
     });
   } catch (err) {
     const errMsgLower = String(err.response?.data?.error?.message || '').toLowerCase();
-    // If Meta rejects instagram_actor_id (IG actor ID vs Graph IG User ID mismatch), fallback to Page-only creative
-    if (payload.object_story_spec.instagram_actor_id && (errMsgLower.includes('instagram_actor_id') || err.response?.data?.error?.error_subcode === 1359000)) {
-      console.warn('[Meta Ads] instagram_actor_id rejected by Meta. Retrying creative with Facebook Page identity...');
+    // If Meta rejects instagram_user_id / instagram_actor_id, fallback to Page-only creative
+    if ((payload.object_story_spec.instagram_user_id || payload.object_story_spec.instagram_actor_id) && (errMsgLower.includes('instagram_user_id') || errMsgLower.includes('instagram_actor_id') || err.response?.data?.error?.error_subcode === 1359000)) {
+      console.warn('[Meta Ads] instagram_user_id/actor_id rejected by Meta. Retrying creative with Facebook Page identity...');
+      delete payload.object_story_spec.instagram_user_id;
       delete payload.object_story_spec.instagram_actor_id;
       response = await axios.post(`${graphBaseUrl}/${cleanAccountId}/adcreatives`, payload, {
         params: { access_token: token }
       });
-    } else if (payload.degrees_of_freedom_spec && (errMsgLower.includes('degrees_of_freedom') || errMsgLower.includes('creative_features') || errMsgLower.includes('audio'))) {
-      console.warn('[Meta Ads] Advantage+ Creative audio rejected by Meta. Retrying creative without degrees_of_freedom_spec...');
+    } else if (payload.degrees_of_freedom_spec && (errMsgLower.includes('degrees_of_freedom') || errMsgLower.includes('creative_features') || errMsgLower.includes('audio') || errMsgLower.includes('image_templates'))) {
+      console.warn('[Meta Ads] Advantage+ Creative spec rejected by Meta. Retrying creative without degrees_of_freedom_spec...');
       delete payload.degrees_of_freedom_spec;
       response = await axios.post(`${graphBaseUrl}/${cleanAccountId}/adcreatives`, payload, {
         params: { access_token: token }
@@ -788,7 +898,7 @@ async function getLiveCampaigns(adAccountId) {
   try {
     const res = await axios.get(`${getGraphBaseUrl()}/${cleanAccountId}/campaigns`, {
       params: {
-        fields: 'id,name,status,objective,daily_budget,lifetime_budget,created_time,start_time,adsets.limit(5){id,name,daily_budget,status,start_time,end_time,targeting},ads.limit(5){id,name,status,creative{id,name,title,body,image_url,thumbnail_url,object_story_spec,call_to_action_type}}',
+        fields: 'id,name,status,objective,daily_budget,lifetime_budget,created_time,start_time,insights.date_preset(maximum){spend,impressions,reach,clicks},adsets.limit(5){id,name,daily_budget,status,start_time,end_time,targeting},ads.limit(5){id,name,status,creative{id,name,title,body,image_url,thumbnail_url,object_story_spec,call_to_action_type}}',
         access_token: token,
         limit: 50
       }
@@ -915,10 +1025,16 @@ async function updateLiveCampaign(campaignId, updates = {}) {
       const existingHash = existingOss.link_data?.image_hash || existingOss.video_data?.image_hash || undefined;
       const lockedWaNum = firstAdSet?.promoted_object?.whatsapp_phone_number || updates.whatsappPhoneNumber || '';
 
+      const resolvedIgActorId =
+        updates.instagramActorId ||
+        existingOss.instagram_user_id ||
+        existingOss.instagram_actor_id ||
+        await resolvePageInstagramActorId(pageId);
+
       const creative = await createAdCreative(adAccountId, {
         name: `${updates.name || mc.name || 'Campaign'} - Creative (Updated)`,
         pageId,
-        instagramActorId: updates.instagramActorId || existingOss.instagram_actor_id || null,
+        instagramActorId: resolvedIgActorId || null,
         mediaType: updates.mediaType || (updates.videoId ? 'VIDEO' : 'IMAGE'),
         imageHash: updates.imageHash || existingHash,
         imageUrl: (updates.imageHash || existingHash) ? undefined : (updates.imageUrl || undefined),
@@ -1071,6 +1187,7 @@ module.exports = {
   getMetaAdsStatus,
   getAdAccounts,
   getPagesAndInstagramAccounts,
+  resolvePageInstagramActorId,
   searchTargeting,
   browseTargeting,
   extractCreativeDetails,

@@ -14,7 +14,7 @@
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="default">
     <meta name="apple-mobile-web-app-title" content="WhatsApp CRM">
-    <link rel="stylesheet" href="style.css?v=42">
+    <link rel="stylesheet" href="style.css?v=47">
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
     <!-- Leaflet CSS & JS for Interactive Audience Radius Map -->
     <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="" />
@@ -282,47 +282,54 @@
         <!-- Lead Detail Panel -->
         <section class="detail-panel" id="detail-panel" style="display: none;">
             <div class="detail-header">
-                <div style="display: flex; align-items: center; gap: 10px; min-width: 0;">
+                <div class="detail-header-left">
                     <button class="desktop-back-btn" onclick="goBack()" title="Back to chats">
                         <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2.5" stroke="currentColor" style="width: 20px; height: 20px;">
                           <path stroke-linecap="round" stroke-linejoin="round" d="M10.5 19.5L3 12m0 0l7.5-7.5M3 12h18" />
                         </svg>
                     </button>
                     <div id="detail-avatar" class="wa-avatar wa-avatar-sm" style="background: #00a884; cursor: pointer;" onclick="openContactProfileModal()">?</div>
-                    <div style="min-width: 0; cursor: pointer;" onclick="openContactProfileModal()">
-                        <h2 id="detail-name" style="margin: 0; font-size: 1rem; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">Customer Name</h2>
-                        <p id="detail-phone" style="margin: 0; font-size: 0.78rem; color: var(--text-secondary);">+91 0000000000</p>
+                    <div class="detail-header-identity" onclick="openContactProfileModal()">
+                        <h2 id="detail-name">Customer Name</h2>
+                        <p id="detail-phone">+91 0000000000</p>
                     </div>
                 </div>
-                <div style="display: flex; align-items: center; gap: 15px;">
+                <div class="detail-header-right">
                     <div class="badges" id="detail-badges">
                         <span class="status-badge score-high">75+ · High</span>
                     </div>
-                    <!-- Three dots menu icon -->
-                    <div style="position: relative;">
-                        <button class="icon-btn" id="three-dot-menu-btn" onclick="toggleThreeDotMenu(event)" title="Options">
-                            <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" style="width: 24px; height: 24px; color: #4b5563;">
-                              <path stroke-linecap="round" stroke-linejoin="round" d="M12 6.75a.75.75 0 110-1.5.75.75 0 010 1.5zM12 12.75a.75.75 0 110-1.5.75.75 0 010 1.5zM12 18.75a.75.75 0 110-1.5.75.75 0 010 1.5z" />
+                    <div class="detail-header-menu">
+                        <button type="button" class="chat-header-call-btn" onclick="callCustomerDirect()" title="Call customer">
+                            <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" style="width: 18px; height: 18px;">
+                                <path stroke-linecap="round" stroke-linejoin="round" d="M2.25 6.75c0 8.284 6.716 15 15 15h2.25a2.25 2.25 0 002.25-2.25v-1.372c0-.516-.351-.966-.852-1.091l-4.423-1.106c-.44-.11-.902.055-1.173.417l-.97 1.293c-.282.376-.769.542-1.21.38a12.035 12.035 0 01-7.143-7.143c-.162-.441.004-.928.38-1.21l1.293-.97c.363-.271.527-.734.417-1.173L6.963 3.102a1.125 1.125 0 00-1.091-.852H4.5A2.25 2.25 0 002.25 4.5v2.25z" />
                             </svg>
                         </button>
-                        <!-- Dropdown Menu -->
-                        <div id="three-dot-dropdown" style="display: none; position: absolute; right: 0; top: 110%; background: var(--bg-surface, #ffffff); border: 1px solid var(--border-color, #e5e7eb); border-radius: 10px; box-shadow: 0 10px 25px rgba(0,0,0,0.2); min-width: 200px; z-index: 1050; overflow: hidden; padding: 6px 0;">
-                            <button type="button" onclick="openContactProfileModal()" style="display: flex; align-items: center; gap: 10px; width: 100%; padding: 10px 16px; background: none; border: none; text-align: left; cursor: pointer; color: var(--text-primary, #111827); font-size: 0.9rem; font-weight: 500;">
-                                <span style="font-size: 1.1rem;">👤</span> View Profile
+                        <!-- Three dots menu icon -->
+                        <div style="position: relative;">
+                            <button class="icon-btn" id="three-dot-menu-btn" onclick="toggleThreeDotMenu(event)" title="Options">
+                                <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" style="width: 24px; height: 24px; color: #4b5563;">
+                                  <path stroke-linecap="round" stroke-linejoin="round" d="M12 6.75a.75.75 0 110-1.5.75.75 0 010 1.5zM12 12.75a.75.75 0 110-1.5.75.75 0 010 1.5zM12 18.75a.75.75 0 110-1.5.75.75 0 010 1.5z" />
+                                </svg>
                             </button>
-                            <button type="button" onclick="callCustomerDirect()" style="display: flex; align-items: center; gap: 10px; width: 100%; padding: 10px 16px; background: none; border: none; text-align: left; cursor: pointer; color: #10b981; font-size: 0.9rem; font-weight: 500;">
-                                <span style="font-size: 1.1rem;">📞</span> Call Customer
-                            </button>
-                            <button type="button" id="menu-toggle-called-btn" onclick="toggleCurrentLeadCalled()" style="display: flex; align-items: center; gap: 10px; width: 100%; padding: 10px 16px; background: none; border: none; text-align: left; cursor: pointer; color: #3b82f6; font-size: 0.9rem; font-weight: 500;">
-                                <span style="font-size: 1.1rem;" id="menu-called-icon">✅</span> <span id="menu-called-text">Mark as Called</span>
-                            </button>
-                            <button type="button" id="menu-not-taken-btn" onclick="setLeadCallStatus('NOT_TAKEN')" style="display: flex; align-items: center; gap: 10px; width: 100%; padding: 10px 16px; background: none; border: none; text-align: left; cursor: pointer; color: #d97706; font-size: 0.9rem; font-weight: 500;">
-                                <span style="font-size: 1.1rem;">📵</span> <span>Mark as Not Taken</span>
-                            </button>
-                            <div style="height: 1px; background: var(--border-color, #e5e7eb); margin: 4px 0;"></div>
-                            <button type="button" onclick="clearCurrentChat()" style="display: flex; align-items: center; gap: 10px; width: 100%; padding: 10px 16px; background: none; border: none; text-align: left; cursor: pointer; color: #ef4444; font-size: 0.9rem; font-weight: 500;">
-                                <span style="font-size: 1.1rem;">🗑️</span> Clear Chat
-                            </button>
+                            <!-- Dropdown Menu -->
+                            <div id="three-dot-dropdown" style="display: none; position: absolute; right: 0; top: 110%; background: var(--bg-surface, #ffffff); border: 1px solid var(--border-color, #e5e7eb); border-radius: 10px; box-shadow: 0 10px 25px rgba(0,0,0,0.2); min-width: 200px; z-index: 1050; overflow: hidden; padding: 6px 0;">
+                                <button type="button" onclick="openContactProfileModal()" style="display: flex; align-items: center; gap: 10px; width: 100%; padding: 10px 16px; background: none; border: none; text-align: left; cursor: pointer; color: var(--text-primary, #111827); font-size: 0.9rem; font-weight: 500;">
+                                    <span style="font-size: 1.1rem;">👤</span> View Profile
+                                </button>
+                                <button type="button" onclick="callCustomerDirect()" style="display: flex; align-items: center; gap: 10px; width: 100%; padding: 10px 16px; background: none; border: none; text-align: left; cursor: pointer; color: #10b981; font-size: 0.9rem; font-weight: 500;">
+                                    <span style="font-size: 1.1rem;">📞</span> Call Customer
+                                </button>
+                                <button type="button" id="menu-toggle-called-btn" onclick="toggleCurrentLeadCalled()" style="display: flex; align-items: center; gap: 10px; width: 100%; padding: 10px 16px; background: none; border: none; text-align: left; cursor: pointer; color: #3b82f6; font-size: 0.9rem; font-weight: 500;">
+                                    <span style="font-size: 1.1rem;" id="menu-called-icon">✅</span> <span id="menu-called-text">Mark as Called</span>
+                                </button>
+                                <button type="button" id="menu-not-taken-btn" onclick="setLeadCallStatus('NOT_TAKEN')" style="display: flex; align-items: center; gap: 10px; width: 100%; padding: 10px 16px; background: none; border: none; text-align: left; cursor: pointer; color: #d97706; font-size: 0.9rem; font-weight: 500;">
+                                    <span style="font-size: 1.1rem;">📵</span> <span>Mark as Not Taken</span>
+                                </button>
+                                <div style="height: 1px; background: var(--border-color, #e5e7eb); margin: 4px 0;"></div>
+                                <button type="button" onclick="clearCurrentChat()" style="display: flex; align-items: center; gap: 10px; width: 100%; padding: 10px 16px; background: none; border: none; text-align: left; cursor: pointer; color: #ef4444; font-size: 0.9rem; font-weight: 500;">
+                                    <span style="font-size: 1.1rem;">🗑️</span> Clear Chat
+                                </button>
+                            </div>
                         </div>
                     </div>
                 </div>
@@ -335,9 +342,14 @@
             </div>
 
             <div class="action-footer">
-                <div class="action-top-bar">
+                <div id="wa-window-warning" class="wa-window-warning" style="display: none;">
+                    ⚠️ <strong>24-hour WhatsApp window expired:</strong> The customer's last message was over 24 hours ago. Free-form replies/voice notes will not be delivered by Meta until they message again.
+                </div>
+                <div id="action-top-bar" class="action-top-bar">
                     <button id="ai-toggle-btn" class="primary-btn ai-toggle-btn" onclick="toggleAi()">⏸ Pause AI (10m)</button>
-                    <span id="ai-status-hint" style="font-size: 0.75rem; color: var(--text-secondary); opacity: 0.8;">Bot will auto-reply</span>
+                    <span id="ai-status-hint" class="ai-status-hint">Bot will auto-reply</span>
+                    <span id="chat-lead-ai-badge" class="chat-lead-ai-badge" style="display: none;"></span>
+                    <select id="chat-lead-ai-profile" class="chat-lead-ai-profile" onchange="changeCurrentLeadAiProfile(this.value)" style="display: none;" title="Select AI Training Profile for this chat"></select>
                 </div>
                 <div class="action-controls">
                     <!-- Media upload support -->
@@ -364,21 +376,23 @@
                 </div>
 
                 <!-- WhatsApp-style Voice Recording & Preview Bar -->
-                <div id="voice-recorder-bar" style="display: none; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 14px; background: var(--bg-surface); border-top: 1px solid var(--border-color);">
-                    <div id="voice-rec-live" style="display: flex; align-items: center; gap: 10px; width: 100%; justify-content: space-between;">
-                        <div style="display: flex; align-items: center; gap: 8px; font-weight: 700; color: #ef4444; font-size: 0.92rem;">
-                            <span>🔴</span>
+                <div id="voice-recorder-bar" class="voice-recorder-bar" style="display: none;">
+                    <div id="voice-rec-live" class="voice-rec-live">
+                        <div class="voice-rec-status">
+                            <span class="voice-rec-dot">🔴</span>
                             <span id="voice-rec-timer">0:00</span>
                         </div>
-                        <div style="display: flex; align-items: center; gap: 8px;">
-                            <button type="button" onclick="cancelVoiceRecording()" style="background: transparent; color: #ef4444; border: 1px solid #fca5a5; padding: 6px 12px; border-radius: 6px; font-weight: 600; font-size: 0.82rem; cursor: pointer;">🗑️ Cancel</button>
-                            <button type="button" onclick="stopAndPreviewRecording()" style="background: #3b82f6; color: white; border: none; padding: 6px 14px; border-radius: 6px; font-weight: 700; font-size: 0.82rem; cursor: pointer;">⏹️ Stop &amp; Listen</button>
+                        <div class="voice-rec-actions">
+                            <button type="button" class="voice-cancel-btn" onclick="cancelVoiceRecording()">🗑️ Cancel</button>
+                            <button type="button" class="voice-stop-btn" onclick="stopAndPreviewRecording()">⏹️ Stop &amp; Listen</button>
                         </div>
                     </div>
-                    <div id="voice-rec-preview" style="display: none; align-items: center; gap: 8px; width: 100%; flex-wrap: wrap;">
-                        <audio id="voice-preview-player" controls style="flex: 1; min-width: 180px; height: 36px;"></audio>
-                        <button type="button" onclick="cancelVoiceRecording()" style="background: transparent; color: #ef4444; border: 1px solid #fca5a5; padding: 6px 12px; border-radius: 6px; font-weight: 600; font-size: 0.82rem; cursor: pointer;">🗑️ Discard</button>
-                        <button type="button" onclick="confirmSendVoiceRecording()" style="background: #10b981; color: white; border: none; padding: 7px 14px; border-radius: 6px; font-weight: 700; font-size: 0.85rem; cursor: pointer;">➤ Send Voice</button>
+                    <div id="voice-rec-preview" class="voice-rec-preview" style="display: none;">
+                        <audio id="voice-preview-player" controls preload="metadata"></audio>
+                        <div class="voice-preview-actions">
+                            <button type="button" class="voice-cancel-btn" onclick="cancelVoiceRecording()">🗑️ Discard</button>
+                            <button type="button" id="voice-send-btn" class="voice-send-btn" onclick="confirmSendVoiceRecording()">➤ Send Voice</button>
+                        </div>
                     </div>
                 </div>
             </div>
@@ -398,7 +412,7 @@
                     <div style="margin-top: 8px; display: flex; flex-direction: column; align-items: center; gap: 6px;">
                         <span id="drawer-phone" style="color: #6b7280; font-size: 0.95rem; font-weight: 500; cursor: pointer; padding: 4px 10px; border-radius: 6px; background: rgba(0,0,0,0.04); user-select: all;" title="Click or long press to copy phone number" onclick="copyDrawerPhone(event)">Phone</span>
                         <div id="copy-toast" style="display: none; font-size: 0.75rem; color: #10b981; font-weight: 600;">✓ Copied to clipboard!</div>
-                        <a id="drawer-call-btn" href="tel:" style="display: inline-flex; align-items: center; gap: 6px; background: #10b981; color: white; text-decoration: none; padding: 6px 14px; border-radius: 20px; font-size: 0.85rem; font-weight: 600; margin-top: 4px; box-shadow: 0 2px 5px rgba(16,185,129,0.3);">
+                        <a id="drawer-call-btn" href="tel:" onclick="schedulePostCallPrompt(currentLeadId)" style="display: inline-flex; align-items: center; gap: 6px; background: #10b981; color: white; text-decoration: none; padding: 6px 14px; border-radius: 20px; font-size: 0.85rem; font-weight: 600; margin-top: 4px; box-shadow: 0 2px 5px rgba(16,185,129,0.3);">
                             <span>📞</span> Call Now
                         </a>
                     </div>
@@ -449,7 +463,7 @@
                 <button type="button" onclick="hideAiTrainingPanel()" class="panel-top-close-btn" title="Close AI Training">✕</button>
             </div>
 
-            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(310px, 1fr)); gap: 1rem; align-items: start;">
+            <div class="ai-studio-grid">
                 <!-- Saved Profile Files List -->
                 <div style="display: flex; flex-direction: column; gap: 1rem;">
                     <!-- AI Auto-Generator Card -->
@@ -520,6 +534,27 @@
                     <div style="display: flex; gap: 10px; flex-wrap: wrap;">
                         <button onclick="saveAiProfile(false)" style="flex: 1; background: #3b82f6; color: white; border: none; padding: 9px 14px; border-radius: 6px; cursor: pointer; font-weight: 700; font-size: 0.88rem;">💾 Save File</button>
                         <button onclick="saveAiProfile(true)" style="flex: 1; background: #10b981; color: white; border: none; padding: 9px 14px; border-radius: 6px; cursor: pointer; font-weight: 700; font-size: 0.88rem;">🚀 Save &amp; Activate</button>
+                    </div>
+
+                    <!-- Interactive AI Training & Test Chatbot -->
+                    <div class="ai-train-chatbot-card">
+                        <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 8px;">
+                            <div>
+                                <div style="font-size: 0.9rem; font-weight: 700; color: var(--text-primary);">💬 Train &amp; Test AI Chatbot</div>
+                                <div style="font-size: 0.74rem; color: var(--text-secondary);">Test how this AI replies, or switch to <strong>Teach AI</strong> to tell it new rules directly.</div>
+                            </div>
+                            <div style="display: inline-flex; background: var(--bg-primary); border: 1px solid var(--border-color); border-radius: 6px; padding: 2px; gap: 2px;">
+                                <button type="button" id="ai-chat-mode-test" onclick="setAiTrainChatMode('test')" style="border: none; background: #eff6ff; color: #2563eb; font-size: 0.74rem; font-weight: 700; padding: 4px 10px; border-radius: 4px; cursor: pointer;">🧪 Test Reply</button>
+                                <button type="button" id="ai-chat-mode-teach" onclick="setAiTrainChatMode('teach')" style="border: none; background: transparent; color: var(--text-secondary); font-size: 0.74rem; font-weight: 700; padding: 4px 10px; border-radius: 4px; cursor: pointer;">🎓 Teach AI</button>
+                            </div>
+                        </div>
+                        <div id="ai-train-chat-messages" class="ai-train-messages">
+                            <div style="color: var(--text-secondary); font-size: 0.78rem;">👋 Type a sample customer message in <strong>Test Reply</strong> mode, or switch to <strong>Teach AI</strong> to train it (e.g. &quot;Tell distributors minimum order is 5 units&quot;).</div>
+                        </div>
+                        <div style="display: flex; gap: 8px;">
+                            <input type="text" id="ai-train-chat-input" placeholder="Test a message or teach the AI a new rule..." onkeydown="if(event.key==='Enter'){event.preventDefault();sendAiTrainingChat();}" style="flex: 1; padding: 8px 10px; border: 1px solid var(--border-color); border-radius: 6px; background: var(--bg-primary); color: var(--text-primary); font-size: 0.84rem;">
+                            <button type="button" id="ai-train-chat-send-btn" onclick="sendAiTrainingChat()" style="background: #6366f1; color: white; border: none; padding: 8px 14px; border-radius: 6px; font-weight: 700; font-size: 0.82rem; cursor: pointer; white-space: nowrap;">Send</button>
+                        </div>
                     </div>
                 </div>
             </div>
@@ -803,7 +838,7 @@
                     </div>
 
                     <!-- Destination & Placements -->
-                    <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin-bottom: 1rem;">
+                    <div class="camp-responsive-two-col" style="margin-bottom: 1rem;">
                         <div>
                             <label style="display: block; font-size: 0.8rem; font-weight: 600; margin-bottom: 4px;">Campaign Objective &amp; Goal</label>
                             <select id="camp-destination" onchange="onDestinationChange(this.value)" style="width: 100%; padding: 8px 12px; border: 1px solid var(--border-color); border-radius: 6px; background: var(--bg-surface); color: var(--text-primary); font-weight: 600;">
@@ -821,10 +856,30 @@
                                 <span>Advantage+ Placements</span>
                                 <span style="color: #10b981; font-weight: 600;">Recommended</span>
                             </label>
-                            <select id="camp-placements" style="width: 100%; padding: 8px 12px; border: 1px solid var(--border-color); border-radius: 6px; background: var(--bg-surface); color: var(--text-primary); font-weight: 600;">
-                                <option value="BOTH">✨ Facebook & Instagram (Feeds, Stories, Reels, Explore)</option>
-                                <option value="INSTAGRAM_ONLY">📸 Instagram Only (Feed & Reels)</option>
+                            <select id="camp-placements" onchange="if (typeof updatePlacementIgStatus === 'function') updatePlacementIgStatus();" style="width: 100%; padding: 8px 12px; border: 1px solid var(--border-color); border-radius: 6px; background: var(--bg-surface); color: var(--text-primary); font-weight: 600;">
+                                <option value="ADVANTAGE_PLUS" selected>⚡ Meta Advantage+ Placements (All Eligible Placements — Auto)</option>
+                                <option value="BOTH">✨ Facebook &amp; Instagram Only (Feeds, Stories, Reels, Explore)</option>
+                                <option value="INSTAGRAM_ONLY">📸 Instagram Only (Feed &amp; Reels)</option>
                                 <option value="FACEBOOK_ONLY">👤 Facebook Only</option>
+                            </select>
+                            <div id="camp-placement-ig-status" style="margin-top: 6px; font-size: 0.74rem; line-height: 1.35;"></div>
+                        </div>
+                    </div>
+
+                    <!-- Per-Campaign AI Training Profile & Lead Category -->
+                    <div class="camp-responsive-two-col" style="margin-bottom: 1rem; background: var(--bg-surface); border: 1px solid var(--border-color); border-radius: 8px; padding: 10px 12px;">
+                        <div>
+                            <label style="display: block; font-size: 0.78rem; font-weight: 700; margin-bottom: 4px; color: var(--text-primary);">🧠 AI Training Profile for This Ad</label>
+                            <select id="camp-ai-profile" style="width: 100%; padding: 8px 10px; border: 1px solid var(--border-color); border-radius: 6px; background: var(--bg-primary); color: var(--text-primary); font-size: 0.83rem; font-weight: 600;">
+                                <option value="">🤖 Use Default Active AI Profile</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label style="display: block; font-size: 0.78rem; font-weight: 700; margin-bottom: 4px; color: var(--text-primary);">🏷️ Lead Type (CRM Tag)</label>
+                            <select id="camp-lead-type" style="width: 100%; padding: 8px 10px; border: 1px solid var(--border-color); border-radius: 6px; background: var(--bg-primary); color: var(--text-primary); font-size: 0.83rem; font-weight: 600;">
+                                <option value="AUTO">✨ Auto-detect (from Campaign / Message)</option>
+                                <option value="DISTRIBUTOR">🤝 Distributor</option>
+                                <option value="CLIENT">🏥 Client</option>
                             </select>
                         </div>
                     </div>
@@ -840,7 +895,7 @@
                         <p style="font-size: 0.76rem; color: var(--text-secondary); margin: 0 0 10px 0;">
                             When users click your ad on Facebook or Instagram, this is the exact WhatsApp number that will receive their message.
                         </p>
-                        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
+                        <div class="camp-responsive-two-col" style="gap: 10px;">
                             <div>
                                 <label style="display: block; font-size: 0.75rem; font-weight: 600; color: var(--text-secondary); margin-bottom: 4px;">Choose from Connected Page:</label>
                                 <select id="camp-whatsapp-select" onchange="onWhatsAppNumberSelect(this.value)" style="width: 100%; padding: 8px 12px; border: 1px solid var(--border-color); border-radius: 6px; font-size: 0.88rem; font-weight: 600; background: var(--bg-surface); color: var(--text-primary);">
@@ -880,10 +935,10 @@
                             <div>
                                 <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 4px;">
                                     <label style="display: block; font-size: 0.75rem; font-weight: 600; color: var(--text-secondary); margin: 0;">Pre-filled Customer Message</label>
-                                    <span id="camp-prefilled-count" style="font-size: 0.72rem; font-weight: 700; color: var(--text-secondary);">37 / 300</span>
+                                    <span id="camp-prefilled-count" style="font-size: 0.72rem; font-weight: 700; color: var(--text-secondary);">35 / 80</span>
                                 </div>
-                                <input type="text" id="camp-prefilled-message" value="Hello! Can I get more info on this?" oninput="validateWelcomeMessage(); updateAdPreview();" style="width: 100%; padding: 8px 10px; border: 1px solid var(--border-color); border-radius: 6px; font-size: 0.85rem; background: var(--bg-primary); color: var(--text-primary); box-sizing: border-box;">
-                                <div id="camp-prefilled-error" style="display: none; font-size: 0.74rem; color: #dc2626; font-weight: 600; margin-top: 4px;">⚠️ Pre-filled message cannot exceed 300 characters.</div>
+                                <input type="text" id="camp-prefilled-message" value="Hello! Can I get more info on this?" oninput="validateWelcomeMessage(); validateCampaignCreativeFields(); updateAdPreview();" style="width: 100%; padding: 8px 10px; border: 1px solid var(--border-color); border-radius: 6px; font-size: 0.85rem; background: var(--bg-primary); color: var(--text-primary); box-sizing: border-box;">
+                                <div id="camp-prefilled-error" style="display: none; font-size: 0.74rem; color: #dc2626; font-weight: 600; margin-top: 4px;">⚠️ Pre-filled message cannot exceed 80 characters (Meta limit).</div>
                             </div>
                         </div>
                     </div>
@@ -1229,9 +1284,16 @@
             <!-- Main CRM Card: Source Tabs, Stage Filter, Search, Sort/Month, Priority Bar & Leads -->
             <div class="crm-table-card">
                 <div class="crm-toolbar">
+                    <!-- Lead Type Segmented Control (All / Distributors / Clients) -->
+                    <div class="crm-type-segmented" id="crm-type-tabs">
+                        <button type="button" id="crm-type-ALL" class="crm-type-seg-btn active" onclick="setCrmTypeFilter('ALL')">All <span id="crm-type-count-ALL" class="crm-type-count">0</span></button>
+                        <button type="button" id="crm-type-DISTRIBUTOR" class="crm-type-seg-btn type-dist" onclick="setCrmTypeFilter('DISTRIBUTOR')">🤝 Distributors <span id="crm-type-count-DISTRIBUTOR" class="crm-type-count">0</span></button>
+                        <button type="button" id="crm-type-CLIENT" class="crm-type-seg-btn type-client" onclick="setCrmTypeFilter('CLIENT')">🏥 Clients <span id="crm-type-count-CLIENT" class="crm-type-count">0</span></button>
+                    </div>
+
                     <!-- Source Tabs -->
                     <div class="crm-source-tabs" id="crm-source-tabs">
-                        <button type="button" id="crm-src-ALL" class="crm-source-tab active" onclick="setCrmSourceTab('ALL')">All Sources</button>
+                        <button type="button" id="crm-src-ALL" class="crm-source-tab active" onclick="setCrmSourceTab('ALL')">All<span class="crm-hide-sm"> Sources</span></button>
                         <button type="button" id="crm-src-WHATSAPP" class="crm-source-tab" onclick="setCrmSourceTab('WHATSAPP')">WhatsApp</button>
                         <button type="button" id="crm-src-META_AD" class="crm-source-tab" onclick="setCrmSourceTab('META_AD')">Meta Ads</button>
                         <button type="button" id="crm-src-MANUAL" class="crm-source-tab" onclick="setCrmSourceTab('MANUAL')">Manual</button>
@@ -1277,9 +1339,9 @@
                 <div class="crm-priority-bar" id="crm-priority-bar">
                     <span class="crm-priority-label">Priority:</span>
                     <button type="button" id="crm-prio-ALL" class="crm-prio-chip active" onclick="setCrmPriorityFilter('ALL')">All <span id="crm-prio-count-ALL" class="crm-prio-count">0</span></button>
-                    <button type="button" id="crm-prio-HIGH" class="crm-prio-chip prio-high" onclick="setCrmPriorityFilter('HIGH')">High Only <span id="crm-prio-count-HIGH" class="crm-prio-count">0</span></button>
-                    <button type="button" id="crm-prio-MEDIUM" class="crm-prio-chip prio-medium" onclick="setCrmPriorityFilter('MEDIUM')">Medium Only <span id="crm-prio-count-MEDIUM" class="crm-prio-count">0</span></button>
-                    <button type="button" id="crm-prio-LOW" class="crm-prio-chip prio-low" onclick="setCrmPriorityFilter('LOW')">Low Only <span id="crm-prio-count-LOW" class="crm-prio-count">0</span></button>
+                    <button type="button" id="crm-prio-HIGH" class="crm-prio-chip prio-high" onclick="setCrmPriorityFilter('HIGH')">High<span class="crm-hide-sm"> Only</span> <span id="crm-prio-count-HIGH" class="crm-prio-count">0</span></button>
+                    <button type="button" id="crm-prio-MEDIUM" class="crm-prio-chip prio-medium" onclick="setCrmPriorityFilter('MEDIUM')">Med<span class="crm-hide-sm">ium Only</span> <span id="crm-prio-count-MEDIUM" class="crm-prio-count">0</span></button>
+                    <button type="button" id="crm-prio-LOW" class="crm-prio-chip prio-low" onclick="setCrmPriorityFilter('LOW')">Low<span class="crm-hide-sm"> Only</span> <span id="crm-prio-count-LOW" class="crm-prio-count">0</span></button>
                 </div>
 
                 <!-- Desktop Table View -->
@@ -1411,17 +1473,27 @@
                     <input type="text" id="crm-edit-timeline" style="width: 100%; padding: 8px 10px; border: 1px solid var(--border-color); border-radius: 6px; background: var(--bg-primary); color: var(--text-primary); font-size: 0.85rem; box-sizing: border-box;">
                 </div>
             </div>
-            <div style="width: 100%; margin-bottom: 0.75rem;">
-                <label style="display: block; font-size: 0.78rem; font-weight: 600; color: var(--text-secondary); margin-bottom: 4px;">Lead Source</label>
-                <select id="crm-edit-source" style="width: 100%; padding: 8px 10px; border: 1px solid var(--border-color); border-radius: 6px; background: var(--bg-primary); color: var(--text-primary); font-size: 0.85rem; box-sizing: border-box;">
-                    <option value="MANUAL">Manual Entry</option>
-                    <option value="PHONE_CALL">Phone Call</option>
-                    <option value="WALK_IN">Walk-In</option>
-                    <option value="REFERRAL">Referral</option>
-                    <option value="WHATSAPP">WhatsApp</option>
-                    <option value="META_AD">Meta Ad</option>
-                    <option value="WEBSITE">Website</option>
-                </select>
+            <div class="camp-two-col" style="display: grid; grid-template-columns: 1fr 1fr; gap: 0.7rem; width: 100%; margin-bottom: 0.75rem;">
+                <div>
+                    <label style="display: block; font-size: 0.78rem; font-weight: 600; color: var(--text-secondary); margin-bottom: 4px;">Lead Source</label>
+                    <select id="crm-edit-source" style="width: 100%; padding: 8px 10px; border: 1px solid var(--border-color); border-radius: 6px; background: var(--bg-primary); color: var(--text-primary); font-size: 0.85rem; box-sizing: border-box;">
+                        <option value="MANUAL">Manual Entry</option>
+                        <option value="PHONE_CALL">Phone Call</option>
+                        <option value="WALK_IN">Walk-In</option>
+                        <option value="REFERRAL">Referral</option>
+                        <option value="WHATSAPP">WhatsApp</option>
+                        <option value="META_AD">Meta Ad</option>
+                        <option value="WEBSITE">Website</option>
+                    </select>
+                </div>
+                <div>
+                    <label style="display: block; font-size: 0.78rem; font-weight: 600; color: var(--text-secondary); margin-bottom: 4px;">Lead Type</label>
+                    <select id="crm-edit-lead-type" style="width: 100%; padding: 8px 10px; border: 1px solid var(--border-color); border-radius: 6px; background: var(--bg-primary); color: var(--text-primary); font-size: 0.85rem; box-sizing: border-box;">
+                        <option value="">Auto / Unset</option>
+                        <option value="DISTRIBUTOR">🤝 Distributor</option>
+                        <option value="CLIENT">🏥 Client</option>
+                    </select>
+                </div>
             </div>
             <div style="width: 100%; margin-bottom: 0.5rem;">
                 <label style="display: block; font-size: 0.78rem; font-weight: 600; color: var(--text-secondary); margin-bottom: 4px;">Notes / Requirements</label>
@@ -1436,54 +1508,110 @@
         </div>
     </div>
 
-    <!-- Post-Call Update Modal (Bottom-sheet friendly on mobile) -->
+    <!-- Post-Call CRM Wrap-Up Sheet -->
     <div id="post-call-modal" class="modal-overlay" style="display: none; z-index: 100025;" onclick="if(event.target===this) closePostCallModal()">
-        <div class="modal-content crm-sheet-modal" style="max-width: 440px; width: 94%; max-height: 88vh; text-align: left; align-items: stretch; padding: 0; overflow: hidden;">
-            <div style="display: flex; justify-content: space-between; align-items: center; width: 100%; padding: 0.95rem 1.2rem; border-bottom: 1px solid var(--border-color); flex-shrink: 0;">
-                <div>
-                    <h3 style="margin: 0; font-size: 1.04rem; color: var(--text-primary);">📞 Post-Call Update</h3>
-                    <div id="pc-lead-subtitle" style="font-size: 0.76rem; color: var(--text-secondary); margin-top: 2px;"></div>
+        <div class="modal-content crm-sheet-modal pc-sheet-modal">
+            <div class="pc-sheet-handle"></div>
+            <div class="pc-header">
+                <div class="pc-contact-row">
+                    <div id="pc-avatar" class="pc-avatar">?</div>
+                    <div class="pc-contact-meta">
+                        <div class="pc-contact-title-row">
+                            <h3 id="pc-lead-name" class="pc-contact-name">Log call outcome</h3>
+                            <span id="pc-call-pill" class="pc-call-pill" style="display: none;">Just called</span>
+                        </div>
+                        <div id="pc-lead-subtitle" class="pc-contact-phone"></div>
+                    </div>
                 </div>
-                <button type="button" onclick="closePostCallModal()" style="background: none; border: none; font-size: 1.2rem; cursor: pointer; color: var(--text-secondary);">✖</button>
+                <button type="button" class="pc-close-btn" onclick="closePostCallModal()" aria-label="Close">
+                    <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2.2" stroke="currentColor" style="width: 16px; height: 16px;">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+                    </svg>
+                </button>
             </div>
-            <div class="crm-sheet-body" style="padding: 1rem 1.2rem; overflow-y: auto; flex: 1; min-height: 0; width: 100%;">
+            <div class="crm-sheet-body pc-body">
                 <input type="hidden" id="pc-lead-id">
-                <div class="camp-two-col" style="display: grid; grid-template-columns: 1fr 1fr; gap: 0.7rem; margin-bottom: 0.8rem;">
-                    <div>
-                        <label style="display: block; font-size: 0.78rem; font-weight: 600; color: var(--text-secondary); margin-bottom: 4px;">Call Result</label>
-                        <select id="pc-call-status" style="width: 100%; padding: 8px 10px; border: 1px solid var(--border-color); border-radius: 6px; background: var(--bg-primary); color: var(--text-primary); font-size: 0.88rem; box-sizing: border-box;">
-                            <option value="CALLED">✓ Called / Spoke</option>
-                            <option value="NOT_TAKEN">📵 Not Taken / Busy</option>
-                            <option value="NOT_CALLED">Not Called</option>
-                        </select>
-                    </div>
-                    <div>
-                        <label style="display: block; font-size: 0.78rem; font-weight: 600; color: var(--text-secondary); margin-bottom: 4px;">Pipeline Stage</label>
-                        <select id="pc-stage" style="width: 100%; padding: 8px 10px; border: 1px solid var(--border-color); border-radius: 6px; background: var(--bg-primary); color: var(--text-primary); font-size: 0.88rem; box-sizing: border-box;">
-                            <option value="CONTACTED">Contacted</option>
-                            <option value="FOLLOW_UP">Follow-Up</option>
-                            <option value="NEGOTIATION">Negotiation</option>
-                            <option value="CONVERTED">🏆 Deal Won</option>
-                            <option value="LOST">Lost</option>
-                            <option value="NEW">New</option>
-                        </select>
+                <input type="hidden" id="pc-call-status" value="CALLED">
+                <input type="hidden" id="pc-stage" value="CONTACTED">
+
+                <div id="pc-lead-details" class="pc-details-box" style="display: none;"></div>
+
+                <div class="pc-quick-actions">
+                    <a id="pc-action-call" href="tel:" class="pc-qa-btn qa-call" onclick="triggerCallFromPostCall()">
+                        <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" d="M2.25 6.75c0 8.284 6.716 15 15 15h2.25a2.25 2.25 0 002.25-2.25v-1.372c0-.516-.351-.966-.852-1.091l-4.423-1.106c-.44-.11-.902.055-1.173.417l-.97 1.293c-.282.376-.769.542-1.21.38a12.035 12.035 0 01-7.143-7.143c-.162-.441.004-.928.38-1.21l1.293-.97c.363-.271.527-.734.417-1.173L6.963 3.102a1.125 1.125 0 00-1.091-.852H4.5A2.25 2.25 0 002.25 4.5v2.25z" /></svg>
+                        <span>Call</span>
+                    </a>
+                    <button type="button" id="pc-action-wa" class="pc-qa-btn qa-wa" onclick="openChatFromPostCall()">
+                        <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" d="M8.625 9.75a.375.375 0 11-.75 0 .375.375 0 01.75 0zm0 0H8.25m4.125 0a.375.375 0 11-.75 0 .375.375 0 01.75 0zm0 0H12m4.125 0a.375.375 0 11-.75 0 .375.375 0 01.75 0zm0 0h-.375m-13.5 3.01c0 1.6 1.123 2.994 2.707 3.227 1.087.16 2.185.283 3.293.369V21l4.184-4.183a1.14 1.14 0 01.778-.332 48.294 48.294 0 005.83-.498c1.585-.233 2.708-1.626 2.708-3.228V6.741c0-1.602-1.123-2.995-2.707-3.228A48.394 48.394 0 0012 3c-2.392 0-4.744.175-7.043.513C3.373 3.746 2.25 5.14 2.25 6.741v6.018z" /></svg>
+                        <span>WhatsApp</span>
+                    </button>
+                    <button type="button" id="pc-action-copy" class="pc-qa-btn" onclick="copyPhoneFromPostCall(this)">
+                        <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" d="M15.75 17.25v3.375c0 .621-.504 1.125-1.125 1.125h-9.75a1.125 1.125 0 01-1.125-1.125V7.875c0-.621.504-1.125 1.125-1.125H6.75a9.06 9.06 0 011.5.124m7.5 10.376h3.375c.621 0 1.125-.504 1.125-1.125V11.25c0-4.46-3.243-8.161-7.5-8.876a9.06 9.06 0 00-1.5-.124H9.375c-.621 0-1.125.504-1.125 1.125v3.5m7.5 10.375H9.375a1.125 1.125 0 01-1.125-1.125v-9.25m12 6.625v-1.875a3.375 3.375 0 00-3.375-3.375h-1.5a1.125 1.125 0 01-1.125-1.125v-1.5a3.375 3.375 0 00-3.375-3.375H9.75" /></svg>
+                        <span>Copy</span>
+                    </button>
+                </div>
+
+                <div class="pc-section">
+                    <span class="pc-label">How did the call go?</span>
+                    <div class="pc-outcome-grid">
+                        <button type="button" class="pc-outcome-btn active" data-outcome="CALLED" onclick="selectPostCallOutcome('CALLED')">
+                            <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2.2" stroke="currentColor">
+                                <path stroke-linecap="round" stroke-linejoin="round" d="M4.5 12.75l6 6 9-13.5" />
+                            </svg>
+                            <span>Spoke</span>
+                        </button>
+                        <button type="button" class="pc-outcome-btn" data-outcome="NOT_TAKEN" onclick="selectPostCallOutcome('NOT_TAKEN')">
+                            <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor">
+                                <path stroke-linecap="round" stroke-linejoin="round" d="M15.75 3.75L18 6m0 0l2.25 2.25M18 6l2.25-2.25M18 6l-2.25 2.25m1.5 13.5c-8.284 0-15-6.716-15-15V4.5A2.25 2.25 0 014.5 2.25h1.372c.516 0 .966.351 1.091.852l1.106 4.423c.11.44-.054.902-.417 1.173l-1.293.97a1.062 1.062 0 00-.38 1.21 12.035 12.035 0 007.143 7.143c.441.162.928-.004 1.21-.38l.97-1.293a1.125 1.125 0 011.173-.417l4.423 1.106c.5.125.852.575.852 1.091V19.5a2.25 2.25 0 01-2.25 2.25h-2.25z" />
+                            </svg>
+                            <span>No answer</span>
+                        </button>
+                        <button type="button" class="pc-outcome-btn" data-outcome="NOT_CALLED" onclick="selectPostCallOutcome('NOT_CALLED')">
+                            <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor">
+                                <path stroke-linecap="round" stroke-linejoin="round" d="M12 6v6h4.5m4.5 0a9 9 0 11-18 0 9 9 0 0118 0z" />
+                            </svg>
+                            <span>Not called</span>
+                        </button>
                     </div>
                 </div>
-                <div style="margin-bottom: 0.8rem;">
-                    <label style="display: flex; justify-content: space-between; align-items: center; font-size: 0.78rem; font-weight: 600; color: var(--text-secondary); margin-bottom: 4px;">
-                        <span>Next Follow-Up (Date &amp; Time)</span>
-                        <button type="button" onclick="document.getElementById('pc-followup-datetime').value=''" style="background:none;border:none;color:#0284c7;font-size:0.72rem;font-weight:600;cursor:pointer;padding:0;">Clear</button>
-                    </label>
+
+                <div class="pc-section">
+                    <span class="pc-label">Lead stage</span>
+                    <div class="pc-stage-grid">
+                        <button type="button" class="pc-stage-btn active" data-stage="CONTACTED" onclick="selectPostCallStage('CONTACTED')">Contacted</button>
+                        <button type="button" class="pc-stage-btn" data-stage="FOLLOW_UP" onclick="selectPostCallStage('FOLLOW_UP')">Follow-Up</button>
+                        <button type="button" class="pc-stage-btn" data-stage="NEGOTIATION" onclick="selectPostCallStage('NEGOTIATION')">Negotiation</button>
+                        <button type="button" class="pc-stage-btn" data-stage="CONVERTED" onclick="selectPostCallStage('CONVERTED')">Deal Won</button>
+                        <button type="button" class="pc-stage-btn" data-stage="LOST" onclick="selectPostCallStage('LOST')">Lost</button>
+                        <button type="button" class="pc-stage-btn" data-stage="NEW" onclick="selectPostCallStage('NEW')">New</button>
+                    </div>
+                </div>
+
+                <div class="pc-section">
+                    <div class="pc-section-head">
+                        <span class="pc-label">Next follow-up</span>
+                        <button type="button" class="pc-clear-link" onclick="clearPostCallFollowup()">Clear</button>
+                    </div>
+                    <div class="pc-presets-row">
+                        <button type="button" class="pc-preset-chip" data-preset="2h" onclick="applyPostCallPreset('2h', this)">In 2 hrs</button>
+                        <button type="button" class="pc-preset-chip" data-preset="tomorrow" onclick="applyPostCallPreset('tomorrow', this)">Tomorrow 10 AM</button>
+                        <button type="button" class="pc-preset-chip" data-preset="3d" onclick="applyPostCallPreset('3d', this)">In 3 days</button>
+                        <button type="button" class="pc-preset-chip" data-preset="7d" onclick="applyPostCallPreset('7d', this)">Next week</button>
+                    </div>
                     <input type="datetime-local" id="pc-followup-datetime" class="crm-datetime-input">
                 </div>
-                <div style="margin-bottom: 0.4rem;">
-                    <label style="display: block; font-size: 0.78rem; font-weight: 600; color: var(--text-secondary); margin-bottom: 4px;">Call Notes</label>
-                    <textarea id="pc-notes" rows="3" style="width: 100%; padding: 9px 10px; border: 1px solid var(--border-color); border-radius: 6px; background: var(--bg-primary); color: var(--text-primary); font-size: 0.9rem; resize: vertical; box-sizing: border-box;"></textarea>
+
+                <div class="pc-section">
+                    <span class="pc-label">Call notes</span>
+                    <textarea id="pc-notes" rows="3" class="pc-notes-input"></textarea>
                 </div>
             </div>
-            <div class="crm-sheet-footer" style="display: flex; justify-content: flex-end; gap: 8px; width: 100%; padding: 0.8rem 1.2rem; border-top: 1px solid var(--border-color); background: var(--bg-surface); flex-shrink: 0;">
-                <button type="button" onclick="closePostCallModal()" class="btn-cancel" style="padding: 8px 16px;">Cancel</button>
-                <button type="button" id="pc-save-btn" onclick="savePostCallUpdate()" class="primary-btn" style="background: #00a884; padding: 8px 20px; width: auto;">💾 Save</button>
+            <div class="crm-sheet-footer pc-footer">
+                <button type="button" class="pc-full-profile-btn" onclick="openFullProfileFromPostCall()">
+                    <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" style="width: 15px; height: 15px;"><path stroke-linecap="round" stroke-linejoin="round" d="M15.75 6a3.75 3.75 0 11-7.5 0 3.75 3.75 0 017.5 0zM4.501 20.118a7.5 7.5 0 0114.998 0A17.933 17.933 0 0112 21.75c-2.676 0-5.216-.584-7.499-1.632z" /></svg>
+                    <span>Full Profile</span>
+                </button>
+                <button type="button" id="pc-save-btn" class="pc-save-btn" onclick="savePostCallUpdate()">Update Status</button>
             </div>
         </div>
     </div>
@@ -1971,46 +2099,82 @@
                     </div>
                 </div>
 
-                <!-- TAB 3: Automatic System Alerts & Recovery Contacts -->
+                <!-- TAB 3: Automatic System & Client Sales Alerts -->
                 <div id="set-pane-alerts" style="display: none;">
-                    <div style="padding: 10px 12px; border-radius: 8px; background: rgba(239, 68, 68, 0.1); border: 1px solid rgba(239, 68, 68, 0.25); font-size: 0.8rem; margin-bottom: 12px; line-height: 1.45;">
-                        🚨 Used automatically for <b>Server / Meta / AI Error Alerts</b> AND <b>Forgot PIN OTP Resets</b> (zero coding needed for any business).
+                    <!-- Green Card: Client / Sales Team Notifications -->
+                    <div style="padding: 12px; border-radius: 10px; background: rgba(16, 185, 129, 0.08); border: 1px solid rgba(16, 185, 129, 0.32); margin-bottom: 12px;">
+                        <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px;">
+                            <div style="font-size: 0.86rem; font-weight: 800; color: #059669;">💼 Payment &amp; Immediate Contact Alerts (Client / Sales Team)</div>
+                        </div>
+                        <div style="font-size: 0.76rem; color: var(--text-secondary); margin-bottom: 10px; line-height: 1.4;">
+                            Sent only to your client / sales team when a customer completes payment or reaches High Score / requests immediate callback. Kept completely separate from developer errors.
+                        </div>
+                        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 10px;">
+                            <div>
+                                <label style="display: block; font-size: 0.78rem; font-weight: 600; margin-bottom: 4px;">Client / Sales WhatsApp</label>
+                                <input type="text" id="sales-alert-phone-input" placeholder="e.g. 919876543210" style="width: 100%; padding: 8px 10px; border: 1px solid var(--border-color); border-radius: 8px; background: var(--bg-primary); color: var(--text-primary); font-size: 0.84rem;">
+                            </div>
+                            <div>
+                                <label style="display: block; font-size: 0.78rem; font-weight: 600; margin-bottom: 4px;">Client / Sales Email</label>
+                                <input type="email" id="sales-alert-email-input" placeholder="sales@company.com" style="width: 100%; padding: 8px 10px; border: 1px solid var(--border-color); border-radius: 8px; background: var(--bg-primary); color: var(--text-primary); font-size: 0.84rem;">
+                            </div>
+                        </div>
+                        <div style="display: flex; flex-direction: column; gap: 6px; margin-bottom: 10px;">
+                            <label style="display: flex; align-items: center; gap: 8px; font-size: 0.8rem; font-weight: 600; cursor: pointer;">
+                                <input type="checkbox" id="sales-alert-enabled-toggle" checked>
+                                <span>Enable Payment &amp; Sales Alerts</span>
+                            </label>
+                            <label style="display: flex; align-items: center; gap: 8px; font-size: 0.8rem; font-weight: 600; cursor: pointer;">
+                                <input type="checkbox" id="urgent-lead-alert-toggle" checked>
+                                <span>Enable Immediate Contact Alerts (High Score / Human Needed Leads)</span>
+                            </label>
+                        </div>
+                        <button type="button" id="sales-alert-test-btn" onclick="sendTestSalesAlert()" style="width: 100%; background: #059669; color: white; border: none; padding: 8px 14px; border-radius: 8px; font-weight: 700; font-size: 0.82rem; cursor: pointer;">🧪 Send Test Client Sales Alert</button>
                     </div>
 
-                    <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 10px;">
-                        <div>
-                            <label style="display: block; font-size: 0.8rem; font-weight: 600; margin-bottom: 4px;">Owner Alert / Recovery Email</label>
-                            <input type="email" id="alert-email-input" style="width: 100%; padding: 8px 10px; border: 1px solid var(--border-color); border-radius: 8px; background: var(--bg-primary); color: var(--text-primary); font-size: 0.86rem;">
+                    <!-- Red Card: Developer / Admin System Error Alerts -->
+                    <div style="padding: 12px; border-radius: 10px; background: rgba(239, 68, 68, 0.07); border: 1px solid rgba(239, 68, 68, 0.28); margin-bottom: 12px;">
+                        <div style="font-size: 0.86rem; font-weight: 800; color: #dc2626; margin-bottom: 6px;">🚨 System Error Alerts (Developer / Admin Only)</div>
+                        <div style="font-size: 0.76rem; color: var(--text-secondary); margin-bottom: 10px; line-height: 1.4;">
+                            Used automatically for <b>Server / Meta / AI Error Alerts</b> AND <b>Forgot PIN OTP Resets</b>. Never mixed with client sales contacts.
                         </div>
-                        <div>
-                            <label style="display: block; font-size: 0.8rem; font-weight: 600; margin-bottom: 4px;">Owner Personal WhatsApp</label>
-                            <input type="text" id="alert-phone-input" style="width: 100%; padding: 8px 10px; border: 1px solid var(--border-color); border-radius: 8px; background: var(--bg-primary); color: var(--text-primary); font-size: 0.86rem;">
-                        </div>
-                    </div>
 
-                    <div style="margin-bottom: 10px;">
-                        <label style="display: flex; justify-content: space-between; font-size: 0.8rem; font-weight: 600; margin-bottom: 4px;">
-                            <span>Gmail App Password (for Email Alerts &amp; OTP)</span>
-                            <span id="alert-smtp-badge" style="font-size: 0.72rem; font-weight: 700; color: #d97706;">Not Set</span>
-                        </label>
-                        <input type="password" id="alert-smtp-pass-input" placeholder="16-character Gmail App Password (leave blank to keep existing)" style="width: 100%; padding: 8px 10px; border: 1px solid var(--border-color); border-radius: 8px; background: var(--bg-primary); color: var(--text-primary); font-size: 0.86rem;">
-                        <div style="font-size: 0.72rem; color: var(--text-secondary); margin-top: 4px;">Leave email blank to auto-use your Meta Business Profile email. App password: Google Account → Security → App passwords.</div>
+                        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 10px;">
+                            <div>
+                                <label style="display: block; font-size: 0.78rem; font-weight: 600; margin-bottom: 4px;">Developer / Recovery Email</label>
+                                <input type="email" id="alert-email-input" style="width: 100%; padding: 8px 10px; border: 1px solid var(--border-color); border-radius: 8px; background: var(--bg-primary); color: var(--text-primary); font-size: 0.84rem;">
+                            </div>
+                            <div>
+                                <label style="display: block; font-size: 0.78rem; font-weight: 600; margin-bottom: 4px;">Developer / Admin WhatsApp</label>
+                                <input type="text" id="alert-phone-input" style="width: 100%; padding: 8px 10px; border: 1px solid var(--border-color); border-radius: 8px; background: var(--bg-primary); color: var(--text-primary); font-size: 0.84rem;">
+                            </div>
+                        </div>
+
+                        <div style="margin-bottom: 10px;">
+                            <label style="display: flex; justify-content: space-between; font-size: 0.78rem; font-weight: 600; margin-bottom: 4px;">
+                                <span>Gmail App Password (for Email Alerts &amp; OTP)</span>
+                                <span id="alert-smtp-badge" style="font-size: 0.72rem; font-weight: 700; color: #d97706;">Not Set</span>
+                            </label>
+                            <input type="password" id="alert-smtp-pass-input" placeholder="16-character Gmail App Password (leave blank to keep existing)" style="width: 100%; padding: 8px 10px; border: 1px solid var(--border-color); border-radius: 8px; background: var(--bg-primary); color: var(--text-primary); font-size: 0.84rem;">
+                            <div style="font-size: 0.71rem; color: var(--text-secondary); margin-top: 4px;">Leave email blank to auto-use your Meta Business Profile email. App password: Google Account → Security → App passwords.</div>
+                        </div>
+
+                        <div style="margin-bottom: 10px;">
+                            <label style="display: flex; align-items: center; gap: 8px; font-size: 0.8rem; font-weight: 600; cursor: pointer;">
+                                <input type="checkbox" id="alert-enabled-toggle" checked>
+                                <span>Enable Automatic System Error Alerts</span>
+                            </label>
+                        </div>
+
+                        <button type="button" id="alert-test-btn" onclick="sendTestSystemAlert()" style="width: 100%; background: #ef4444; color: white; border: none; padding: 8px 14px; border-radius: 8px; font-weight: 700; font-size: 0.82rem; cursor: pointer;">🧪 Send Test System Error Alert</button>
                     </div>
 
                     <div style="margin-bottom: 14px;">
-                        <label style="display: flex; align-items: center; gap: 8px; font-size: 0.84rem; font-weight: 600; cursor: pointer;">
-                            <input type="checkbox" id="alert-enabled-toggle" checked>
-                            <span>Enable Automatic Error Alerts</span>
-                        </label>
-                    </div>
-
-                    <div style="display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 14px;">
-                        <button type="button" onclick="saveAlertSettings()" style="flex: 1; background: #00a884; color: white; border: none; padding: 8px 14px; border-radius: 8px; font-weight: 700; font-size: 0.85rem; cursor: pointer;">💾 Save Alert Settings</button>
-                        <button type="button" id="alert-test-btn" onclick="sendTestSystemAlert()" style="flex: 1; background: #ef4444; color: white; border: none; padding: 8px 14px; border-radius: 8px; font-weight: 700; font-size: 0.85rem; cursor: pointer;">🧪 Send Test Alert</button>
+                        <button type="button" onclick="saveAlertSettings()" style="width: 100%; background: #00a884; color: white; border: none; padding: 10px 14px; border-radius: 8px; font-weight: 700; font-size: 0.86rem; cursor: pointer;">💾 Save All Alert Settings</button>
                     </div>
 
                     <div style="border-top: 1px solid var(--border-color); padding-top: 10px;">
-                        <div style="font-size: 0.8rem; font-weight: 700; margin-bottom: 6px; color: var(--text-secondary);">Recent System Alerts</div>
+                        <div style="font-size: 0.8rem; font-weight: 700; margin-bottom: 6px; color: var(--text-secondary);">Recent Alerts Log</div>
                         <div id="recent-alerts-log" style="display: flex; flex-direction: column; gap: 6px; max-height: 180px; overflow-y: auto; font-size: 0.76rem;">
                             <div style="color: var(--text-secondary);">No recent alerts.</div>
                         </div>
@@ -2111,7 +2275,7 @@
         </div>
     </div>
 
-    <script src="app.js?v=74"></script>
+    <script src="app.js?v=81"></script>
     <script>
         if ('serviceWorker' in navigator) {
             window.addEventListener('load', () => {

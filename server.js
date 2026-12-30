@@ -16,6 +16,7 @@ const { getGeminiStatus } = require('./src/ai/gemini-client');
 const axios = require('axios');
 const crypto = require('crypto');
 const alertNotifier = require('./src/services/alert-notifier');
+const aiProfilesService = require('./src/services/ai-profiles');
 
 // ============================================
 // One-Way Cryptographic PIN Authentication (with Firebase Persistence & OTP Reset)
@@ -625,6 +626,40 @@ async function handleMetaWebhook(req, res) {
           if (Array.isArray(entry.changes)) {
             for (const change of entry.changes) {
               const value = change.value;
+              if (value && Array.isArray(value.statuses)) {
+                for (const st of value.statuses) {
+                  const statusWamid = st.id;
+                  const statusName = String(st.status || '').toLowerCase();
+                  if (!statusWamid || !['sent', 'delivered', 'read', 'failed'].includes(statusName)) continue;
+
+                  let deliveryError = null;
+                  if (statusName === 'failed') {
+                    const firstErr = Array.isArray(st.errors) && st.errors[0] ? st.errors[0] : null;
+                    const errCode = Number(firstErr?.code || 0);
+                    if (errCode === 131047) {
+                      deliveryError = '24-hour customer service window expired. Customer must message first or send an approved WhatsApp template.';
+                    } else {
+                      deliveryError = firstErr?.error_data?.details || firstErr?.title || firstErr?.message || 'WhatsApp delivery failed.';
+                    }
+                  }
+
+                  (async () => {
+                    try {
+                      const snap = await db.collection('conversations').where('wamid', '==', statusWamid).limit(1).get();
+                      if (!snap.empty) {
+                        const patch = {
+                          delivery_status: statusName,
+                          delivery_updated_at: new Date().toISOString()
+                        };
+                        if (deliveryError) patch.delivery_error = deliveryError;
+                        await snap.docs[0].ref.update(patch);
+                      }
+                    } catch (stErr) {
+                      console.warn('[WhatsApp Status Webhook] Update skipped:', stErr.message);
+                    }
+                  })();
+                }
+              }
               if (value && Array.isArray(value.messages)) {
                 const contact = value.contacts?.[0] || {};
                 const phoneNumber = contact.wa_id || value.messages[0].from;
@@ -918,6 +953,7 @@ app.post('/api/admin/leads', async (req, res) => {
       timeline,
       location,
       source,
+      lead_type,
       call_status,
       crm_stage,
       followup_at,
@@ -989,6 +1025,7 @@ app.post('/api/admin/leads', async (req, res) => {
       timeline: String(timeline || '').trim().slice(0, 120),
       location: String(location || '').trim().slice(0, 140),
       source: normalizedSource,
+      lead_type: ['DISTRIBUTOR', 'CLIENT'].includes(String(lead_type || '').toUpperCase()) ? String(lead_type).toUpperCase() : '',
       call_status: normalizedCallStatus,
       called: normalizedCallStatus === 'CALLED',
       called_at: normalizedCallStatus === 'CALLED' ? nowIso : null,
@@ -1028,11 +1065,13 @@ app.patch('/api/admin/leads/:id', async (req, res) => {
       timeline,
       location,
       source,
+      lead_type,
       call_status,
       crm_stage,
       followup_at,
       followup_done,
-      notes
+      notes,
+      ai_profile_id
     } = req.body || {};
     const updates = {};
 
@@ -1061,6 +1100,10 @@ app.patch('/api/admin/leads/:id', async (req, res) => {
     if (source !== undefined && String(source).trim() !== '') {
       updates.source = String(source).trim().toUpperCase().slice(0, 40);
     }
+    if (lead_type !== undefined) {
+      const cleanLt = String(lead_type || '').trim().toUpperCase();
+      updates.lead_type = ['DISTRIBUTOR', 'CLIENT'].includes(cleanLt) ? cleanLt : '';
+    }
     if (call_status !== undefined && ['NOT_CALLED', 'CALLED', 'NOT_TAKEN'].includes(String(call_status).toUpperCase())) {
       const cs = String(call_status).toUpperCase();
       updates.call_status = cs;
@@ -1081,6 +1124,22 @@ app.patch('/api/admin/leads/:id', async (req, res) => {
       updates.followup_done = Boolean(followup_done);
     }
     if (notes !== undefined) updates.crm_notes = String(notes).trim().slice(0, 500);
+    if (ai_profile_id !== undefined) {
+      const cleanProfileId = String(ai_profile_id || '').trim();
+      if (cleanProfileId) {
+        const prof = aiProfilesService.getProfile(cleanProfileId);
+        if (!prof) {
+          return res.status(400).json({ error: 'Selected AI training profile does not exist.' });
+        }
+        updates.ai_profile_id = prof.id;
+        updates.ai_profile_name = prof.name;
+        updates.ai_profile_manual = true;
+      } else {
+        updates.ai_profile_id = '';
+        updates.ai_profile_name = '';
+        updates.ai_profile_manual = false;
+      }
+    }
 
     if (Object.keys(updates).length === 0) {
       return res.status(400).json({ error: 'No valid fields provided to update.' });
@@ -1420,16 +1479,22 @@ app.post('/api/admin/leads/:id/message', async (req, res) => {
     if (!leadDoc.exists) throw new Error("Lead not found");
     const lead = leadDoc.data();
 
-    // Send via WhatsApp
+    // Send via WhatsApp (detailed result)
     const { sendWhatsAppMessage } = require('./src/services/whatsapp-handler');
-    const wamid = await sendWhatsAppMessage(lead.phone_number, text);
+    const waRes = await sendWhatsAppMessage(lead.phone_number, text, { detailed: true });
+    const sentToWhatsApp = Boolean(waRes && waRes.ok);
+    const wamid = waRes?.wamid || null;
+    const deliveryStatus = sentToWhatsApp ? 'sent' : 'failed';
+    const deliveryError = sentToWhatsApp ? null : (waRes?.error || 'Failed to deliver via WhatsApp Cloud API');
 
     // Save to conversation history as admin
     const newMsgRef = await db.collection('conversations').add({
       lead_id: id,
       sender: 'admin',
       message: text,
-      wamid: wamid || null,
+      wamid: wamid,
+      delivery_status: deliveryStatus,
+      delivery_error: deliveryError,
       timestamp: new Date().toISOString()
     });
     
@@ -1439,7 +1504,14 @@ app.post('/api/admin/leads/:id/message', async (req, res) => {
       updated_at: new Date().toISOString()
     });
 
-    res.json({ success: true, id: newMsgRef.id });
+    res.json({
+      success: true,
+      id: newMsgRef.id,
+      wamid,
+      sentToWhatsApp,
+      delivery_status: deliveryStatus,
+      error: deliveryError
+    });
   } catch (error) {
     console.error("Admin message error:", error);
     res.status(500).json({ error: error.message });
@@ -1450,6 +1522,7 @@ app.post('/api/admin/leads/:id/media', upload.single('file'), async (req, res) =
   try {
     const { id } = req.params;
     const { type } = req.body; // 'image', 'video', 'audio', 'document'
+    const isVoiceNote = String(req.body.is_voice_note || '').toLowerCase() === 'true';
     const file = req.file;
     
     if (!file) throw new Error("No file provided");
@@ -1459,63 +1532,119 @@ app.post('/api/admin/leads/:id/media', upload.single('file'), async (req, res) =
     if (!leadDoc.exists) throw new Error("Lead not found");
     const lead = leadDoc.data();
 
-    // Upload to Firebase Storage (convert webm/incompatible audio to MP3 so iPhone & Android both play it)
+    // Dual audio conversion:
+    // 1) 64k mono MP3 for universal iOS Safari / Android / Windows / Web <audio> dashboard playback
+    // 2) 16kHz 24k mono libopus OGG uploaded directly to Meta /media with voice: true for voice notes
     let uploadBuffer = file.buffer;
     let uploadMime = file.mimetype;
     let ext = path.extname(file.originalname) || '';
+    let metaMediaBuffer = null;
+    let metaMediaMime = '';
+    let metaMediaFilename = '';
 
-    if (type === 'audio' && !/\.mp3$/i.test(ext) && !/mpeg/i.test(file.mimetype || '')) {
+    if (type === 'audio') {
+      const os = require('os');
+      const stamp = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+      const tmpIn = path.join(os.tmpdir(), `in-${stamp}${ext || '.wav'}`);
+      const tmpMp3 = path.join(os.tmpdir(), `out-${stamp}.mp3`);
+      const tmpOgg = path.join(os.tmpdir(), `out-${stamp}.ogg`);
       try {
         const ffmpeg = require('fluent-ffmpeg');
         const ffmpegPath = require('@ffmpeg-installer/ffmpeg').path;
         ffmpeg.setFfmpegPath(ffmpegPath);
-
-        const os = require('os');
-        const tmpIn = path.join(os.tmpdir(), `in-${Date.now()}${ext || '.webm'}`);
-        const tmpOut = path.join(os.tmpdir(), `out-${Date.now()}.mp3`);
         fs.writeFileSync(tmpIn, file.buffer);
 
+        // Always produce universal 64k mono MP3 for dashboard playback
         await new Promise((resolve, reject) => {
           ffmpeg(tmpIn)
-            .toFormat('mp3')
+            .audioChannels(1)
+            .audioBitrate('64k')
             .audioCodec('libmp3lame')
+            .toFormat('mp3')
             .on('end', resolve)
             .on('error', reject)
-            .save(tmpOut);
+            .save(tmpMp3);
         });
-
-        uploadBuffer = fs.readFileSync(tmpOut);
+        uploadBuffer = fs.readFileSync(tmpMp3);
         uploadMime = 'audio/mpeg';
         ext = '.mp3';
-        try { fs.unlinkSync(tmpIn); } catch (e) {}
-        try { fs.unlinkSync(tmpOut); } catch (e) {}
+
+        // For recorded voice notes, also produce 16kHz 24k mono Opus OGG for native WhatsApp PTT voice bubble
+        if (isVoiceNote) {
+          await new Promise((resolve, reject) => {
+            ffmpeg(tmpIn)
+              .audioFrequency(16000)
+              .audioChannels(1)
+              .audioBitrate('24k')
+              .audioCodec('libopus')
+              .toFormat('ogg')
+              .on('end', resolve)
+              .on('error', reject)
+              .save(tmpOgg);
+          });
+          metaMediaBuffer = fs.readFileSync(tmpOgg);
+          metaMediaMime = 'audio/ogg';
+          metaMediaFilename = `voice-${stamp}.ogg`;
+        } else {
+          metaMediaBuffer = uploadBuffer;
+          metaMediaMime = uploadMime;
+          metaMediaFilename = `audio-${stamp}.mp3`;
+        }
       } catch (convErr) {
         console.warn('[Audio Convert] FFmpeg fallback to original:', convErr.message);
+        metaMediaBuffer = uploadBuffer;
+        metaMediaMime = uploadMime;
+        metaMediaFilename = `audio-${stamp}${ext || '.mp3'}`;
+      } finally {
+        try { if (fs.existsSync(tmpIn)) fs.unlinkSync(tmpIn); } catch (_) {}
+        try { if (fs.existsSync(tmpMp3)) fs.unlinkSync(tmpMp3); } catch (_) {}
+        try { if (fs.existsSync(tmpOgg)) fs.unlinkSync(tmpOgg); } catch (_) {}
       }
+    } else {
+      metaMediaBuffer = uploadBuffer;
+      metaMediaMime = uploadMime;
+      metaMediaFilename = file.originalname || `${type}-${Date.now()}${ext}`;
     }
 
-    const filename = `whatsapp_media/admin-${Date.now()}-${id}${ext}`;
-    const fileUpload = bucket.file(filename);
-
-    await fileUpload.save(uploadBuffer, {
-      contentType: uploadMime,
-      public: true,
-      metadata: {
-        firebaseStorageDownloadTokens: Date.now()
-      }
-    });
-
-    let publicUrl;
+    const baseFileName = `admin-${Date.now()}-${id}${ext}`;
+    const filename = `whatsapp_media/${baseFileName}`;
+    let publicUrl = '';
     try {
-      await fileUpload.makePublic();
-      publicUrl = `https://storage.googleapis.com/${bucket.name}/${filename}`;
-    } catch (e) {
-      publicUrl = `https://firebasestorage.googleapis.com/v0/b/${bucket.name}/o/${encodeURIComponent(filename)}?alt=media`;
+      const fileUpload = bucket.file(filename);
+      await fileUpload.save(uploadBuffer, {
+        contentType: uploadMime,
+        public: true,
+        metadata: {
+          firebaseStorageDownloadTokens: Date.now()
+        }
+      });
+      try {
+        await fileUpload.makePublic();
+        publicUrl = `https://storage.googleapis.com/${bucket.name}/${filename}`;
+      } catch (e) {
+        publicUrl = `https://firebasestorage.googleapis.com/v0/b/${bucket.name}/o/${encodeURIComponent(filename)}?alt=media`;
+      }
+    } catch (storageErr) {
+      console.warn('[Admin Media] Firebase Storage unavailable, saving locally to /uploads/whatsapp_media:', storageErr.message);
+      const localDir = path.join(process.cwd(), 'public', 'uploads', 'whatsapp_media');
+      fs.mkdirSync(localDir, { recursive: true });
+      fs.writeFileSync(path.join(localDir, baseFileName), uploadBuffer);
+      publicUrl = `/uploads/whatsapp_media/${baseFileName}`;
     }
 
-    // Send via WhatsApp
+    // Send directly via Meta /media buffer upload (with voice: true for Opus .ogg voice notes)
     const { sendWhatsAppMedia } = require('./src/services/whatsapp-handler');
-    const wamid = await sendWhatsAppMedia(lead.phone_number, type, publicUrl);
+    const waRes = await sendWhatsAppMedia(lead.phone_number, type, publicUrl, {
+      mediaBuffer: metaMediaBuffer,
+      mediaMimeType: metaMediaMime,
+      mediaFilename: metaMediaFilename,
+      isVoiceNote,
+      detailed: true
+    });
+    const sentToWhatsApp = Boolean(waRes && waRes.ok);
+    const wamid = waRes?.wamid || null;
+    const deliveryStatus = sentToWhatsApp ? 'sent' : 'failed';
+    const deliveryError = sentToWhatsApp ? null : (waRes?.error || 'Failed to deliver media via WhatsApp Cloud API');
 
     // Save to conversation history as admin
     const textLabel = `[${type.charAt(0).toUpperCase() + type.slice(1)}] ${publicUrl}`;
@@ -1523,7 +1652,9 @@ app.post('/api/admin/leads/:id/media', upload.single('file'), async (req, res) =
       lead_id: id,
       sender: 'admin',
       message: textLabel,
-      wamid: wamid || null,
+      wamid: wamid,
+      delivery_status: deliveryStatus,
+      delivery_error: deliveryError,
       timestamp: new Date().toISOString()
     });
     
@@ -1533,7 +1664,15 @@ app.post('/api/admin/leads/:id/media', upload.single('file'), async (req, res) =
       updated_at: new Date().toISOString()
     });
 
-    res.json({ success: true, url: publicUrl, id: newMsgRef.id });
+    res.json({
+      success: true,
+      url: publicUrl,
+      id: newMsgRef.id,
+      wamid,
+      sentToWhatsApp,
+      delivery_status: deliveryStatus,
+      error: deliveryError
+    });
   } catch (error) {
     console.error("Admin media error:", error);
     res.status(500).json({ error: error.message });
@@ -1543,7 +1682,6 @@ app.post('/api/admin/leads/:id/media', upload.single('file'), async (req, res) =
 // ============================================
 // AI Training Profiles API (Separate File per Profile)
 // ============================================
-const aiProfilesService = require('./src/services/ai-profiles');
 const { generateTrainingProfile } = require('./src/ai/training-generator');
 
 app.get('/api/admin/ai-profiles', (req, res) => {
@@ -1667,6 +1805,62 @@ app.delete('/api/admin/ai-profiles/:id', (req, res) => {
     aiProfilesService.deleteProfile(req.params.id);
     res.json({ success: true, ...aiProfilesService.listProfiles() });
   } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/admin/ai-profiles/chat-train', async (req, res) => {
+  try {
+    const { profileId, name, businessName, instructions, mode = 'test', message, history = [] } = req.body || {};
+    if (!message || !String(message).trim()) {
+      return res.status(400).json({ error: 'Message is required.' });
+    }
+
+    if (mode === 'teach') {
+      const { getGeminiClient, getGeminiModel } = require('./src/ai/gemini-client');
+      const ai = getGeminiClient();
+      const prompt = `You are updating a WhatsApp Sales AI training prompt for "${businessName || name || 'the company'}".
+Existing Training Instructions:
+"""
+${instructions || '(empty)'}
+"""
+
+The business owner just told you this new rule or answer to teach the AI:
+"""
+${String(message).trim()}
+"""
+
+Merge this new rule/information cleanly into the Existing Training Instructions WITHOUT deleting or losing any existing rules, prices, or product details. Keep it clear, well-structured, and concise.
+Return STRICT JSON: {"updatedInstructions": "...", "summary": "1 short sentence confirming what the AI learned"}`;
+
+      const response = await ai.models.generateContent({
+        model: getGeminiModel(),
+        contents: [{ role: 'user', parts: [{ text: prompt }] }],
+        config: { temperature: 0.2, responseMimeType: 'application/json' }
+      });
+      const parsed = JSON.parse(response.text || '{}');
+      const updatedInstructions = parsed.updatedInstructions || `${instructions || ''}\n\n- ${String(message).trim()}`.trim();
+      const summary = parsed.summary || 'Added your new instruction to this training profile.';
+      return res.json({ success: true, mode: 'teach', updatedInstructions, summary });
+    }
+
+    // Test mode: simulate WhatsApp AI reply using the edited profile instructions
+    const { generateWhatsAppResponse } = require('./src/ai/whatsapp-gemini');
+    const overrideProfile = {
+      id: profileId || 'preview',
+      name: name || businessName || 'AI Preview',
+      businessName: businessName || name || 'Our Team',
+      instructions: instructions || ''
+    };
+    const aiResult = await generateWhatsAppResponse(String(message).trim(), '', Array.isArray(history) ? history : [], null, null, overrideProfile, null);
+    return res.json({
+      success: true,
+      mode: 'test',
+      reply: aiResult.response_text || '',
+      lead_data: aiResult.lead_data || {}
+    });
+  } catch (err) {
+    console.error('[AI Chat Train] Error:', err.message);
     res.status(500).json({ error: err.message });
   }
 });
@@ -1922,12 +2116,21 @@ app.post('/api/admin/alerts/config', async (req, res) => {
 app.post('/api/admin/alerts/test', async (req, res) => {
   try {
     const cfg = await alertNotifier.getAlertConfigSafeAsync();
-    const result = await alertNotifier.sendSystemAlert({
-      category: 'TEST',
-      title: 'Test System Alert from Settings',
-      message: `This is a test alert confirming your Email (${cfg.email || 'not set'}) and WhatsApp (${cfg.whatsappNumber || 'not set'}) monitoring notifications are active.`,
-      force: true
-    });
+    const isSalesTest = String(req.body?.type || '').toLowerCase() === 'sales';
+    const result = isSalesTest
+      ? await alertNotifier.sendSystemAlert({
+          category: 'SALES',
+          subType: 'PAYMENT',
+          title: 'Test Payment & Sales Alert from Settings',
+          message: `This is a test client alert confirming your Sales Email (${cfg.salesEmail || 'not set'}) and Sales WhatsApp (${cfg.salesWhatsappNumber || 'not set'}) notifications are working.`,
+          force: true
+        })
+      : await alertNotifier.sendSystemAlert({
+          category: 'TEST',
+          title: 'Test System Alert from Settings',
+          message: `This is a test developer alert confirming your System Error Email (${cfg.email || 'not set'}) and WhatsApp (${cfg.whatsappNumber || 'not set'}) monitoring notifications are active.`,
+          force: true
+        });
     const recent = await alertNotifier.getRecentAlerts(20);
     res.json({ success: true, result, recent });
   } catch (err) {

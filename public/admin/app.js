@@ -513,18 +513,45 @@ function formatPriorityBadgeOnly(lead) {
     return `<span class="crm-prio-badge is-low">LOW</span>`;
 }
 
+function getEffectiveLeadType(lead) {
+    if (!lead) return '';
+    const explicit = String(lead.lead_type || '').toUpperCase();
+    if (explicit === 'DISTRIBUTOR' || explicit === 'CLIENT') return explicit;
+    const text = `${lead.ad_headline || ''} ${lead.business_type || ''} ${lead.service_required || ''} ${lead.campaign_welcome_message || ''} ${lead.last_message || ''}`.toLowerCase();
+    if (/\b(distributor|distributorship|dealer|dealership|franchise|reseller)\b/i.test(text)) return 'DISTRIBUTOR';
+    if (lead.source === 'META_CTWA_AD' || lead.source === 'META_AD' || lead.source === 'META_LEAD_AD') return 'CLIENT';
+    return '';
+}
+
+function getLeadCategoryBadgeHtml(lead) {
+    const t = getEffectiveLeadType(lead);
+    if (t === 'DISTRIBUTOR') {
+        return `<span style="background: rgba(124, 58, 237, 0.14); color: #6d28d9; border: 1px solid rgba(124, 58, 237, 0.3); font-size: 0.66rem; font-weight: 700; border-radius: 999px; padding: 1px 7px; white-space: nowrap;">🤝 Distributor</span>`;
+    }
+    if (t === 'CLIENT') {
+        return `<span style="background: rgba(2, 132, 199, 0.12); color: #0369a1; border: 1px solid rgba(2, 132, 199, 0.28); font-size: 0.66rem; font-weight: 700; border-radius: 999px; padding: 1px 7px; white-space: nowrap;">🏥 Client</span>`;
+    }
+    return '';
+}
+
 function formatDetailHeaderBadges(lead) {
     if (!lead) return '';
+    const leadType = getEffectiveLeadType(lead);
+    const catBadge = leadType === 'DISTRIBUTOR'
+        ? `<span class="detail-badge-pill is-distributor">🤝 Distributor</span>`
+        : (leadType === 'CLIENT'
+            ? `<span class="detail-badge-pill is-client">🏥 Client</span>`
+            : '');
     if (isLeadDealWon(lead)) {
-        return `<span class="deal-won-header-badge">🏆 DEAL WON</span> ${formatLeadScoreBadge(lead)}`;
+        return `${catBadge ? catBadge + ' ' : ''}<span class="detail-badge-pill deal-won-header-badge">🏆 DEAL WON</span> ${formatLeadScoreBadge(lead)}`;
     }
     const cs = lead.call_status || (lead.called === true ? 'CALLED' : 'NOT_CALLED');
     const calledHeaderBadge = cs === 'CALLED'
-        ? `<span style="background: #10b981; color: white; font-size: 0.75rem; font-weight: 700; border-radius: 4px; padding: 2px 7px; display: inline-flex; align-items: center; gap: 3px;">📞 CALLED</span>`
+        ? `<span class="detail-badge-pill is-called">📞 CALLED</span>`
         : (cs === 'NOT_TAKEN'
-            ? `<span style="background: #f59e0b; color: white; font-size: 0.75rem; font-weight: 700; border-radius: 4px; padding: 2px 7px; display: inline-flex; align-items: center; gap: 3px;">📵 NOT TAKEN</span>`
-            : `<span style="background: #ef4444; color: white; font-size: 0.75rem; font-weight: 700; border-radius: 4px; padding: 2px 7px; display: inline-flex; align-items: center; gap: 3px;">NOT CALLED</span>`);
-    return `${calledHeaderBadge} ${formatLeadScoreBadge(lead)}`;
+            ? `<span class="detail-badge-pill is-not-taken">📵 NOT TAKEN</span>`
+            : `<span class="detail-badge-pill is-not-called">NOT CALLED</span>`);
+    return `${catBadge ? catBadge + ' ' : ''}${calledHeaderBadge} ${formatLeadScoreBadge(lead)}`;
 }
 
 // Unified datetime-local helpers
@@ -650,11 +677,17 @@ function setFilter(filterType) {
 
 let isFetchingLeads = false;
 let lastKnownMessagesCount = 0;
+let lastKnownMessagesSignature = '';
 let lastLeadsSignature = '';
+
+function computeMessagesSignature(messages) {
+    if (!Array.isArray(messages) || messages.length === 0) return '0';
+    return messages.map(m => `${m.id || ''}|${m.timestamp || ''}|${m.delivery_status || ''}|${m.delivery_error || ''}`).join(';;');
+}
 
 function computeLeadsSignature(leads) {
     if (!Array.isArray(leads) || leads.length === 0) return '0';
-    return leads.map(l => `${l.id}|${l.updated_at || ''}|${l.unread_count || 0}|${l.lead_score ?? ''}|${l.lead_status || ''}|${l.crm_stage || ''}|${l.followup_at || ''}|${l.followup_done ? 1 : 0}|${l.call_status || ''}|${l.customer_name || ''}|${l.last_message || ''}`).join(';;');
+    return leads.map(l => `${l.id}|${l.updated_at || ''}|${l.unread_count || 0}|${l.lead_score ?? ''}|${l.lead_status || ''}|${l.crm_stage || ''}|${l.followup_at || ''}|${l.followup_done ? 1 : 0}|${l.call_status || ''}|${l.customer_name || ''}|${l.last_message || ''}|${l.ai_profile_id || ''}|${l.ai_profile_manual ? 1 : 0}`).join(';;');
 }
 
 async function fetchLeads(silent = false) {
@@ -690,11 +723,12 @@ async function fetchLeads(silent = false) {
                     if (detailBadges) {
                         detailBadges.innerHTML = formatDetailHeaderBadges(activeLead);
                     }
+                    if (typeof syncChatAiProfileSelector === 'function') {
+                        syncChatAiProfileSelector(activeLead);
+                    }
                 }
             }
-            if (!silent || didChange) {
-                refreshActiveConversation();
-            }
+            refreshActiveConversation();
         }
     } catch (error) {
         if (!silent) {
@@ -714,9 +748,15 @@ async function refreshActiveConversation() {
         let messages = await response.json();
         messages.sort((a, b) => new Date(a.timestamp || 0) - new Date(b.timestamp || 0));
 
-        // Only redraw if the number of messages or content changed
-        if (messages.length !== lastKnownMessagesCount) {
+        const nextSig = computeMessagesSignature(messages);
+        if (messages.length !== lastKnownMessagesCount || nextSig !== lastKnownMessagesSignature) {
+            // Avoid interrupting active audio/video playback during background status refresh
+            const chatWindow = document.getElementById('chat-window');
+            const activeMedia = chatWindow && Array.from(chatWindow.querySelectorAll('audio, video')).some(el => !el.paused && !el.ended);
+            if (activeMedia && messages.length === lastKnownMessagesCount) return;
+
             lastKnownMessagesCount = messages.length;
+            lastKnownMessagesSignature = nextSig;
             renderConversationMessages(messages);
         }
     } catch (e) {
@@ -904,7 +944,8 @@ function renderLeads() {
                     </div>
                     ${unreadBadgeHtml}
                 </div>
-                <div style="display: flex; align-items: center; justify-content: flex-end; gap: 4px; margin-top: 1px;">
+                <div style="display: flex; align-items: center; justify-content: flex-end; gap: 4px; margin-top: 1px; flex-wrap: wrap;">
+                    ${getLeadCategoryBadgeHtml(lead)}
                     ${calledBadgeHtml}
                     ${formatLeadScoreBadge(lead)}
                 </div>
@@ -977,6 +1018,20 @@ function renderConversationMessages(messages) {
     const chatWindow = document.getElementById('chat-window');
     if (!chatWindow) return;
     chatWindow.innerHTML = '';
+
+    // Check WhatsApp 24-hour customer service window based on last customer message
+    const waWindowWarn = document.getElementById('wa-window-warning');
+    if (waWindowWarn) {
+        const customerMessages = (messages || []).filter(m => m.sender === 'customer' && m.timestamp);
+        if (customerMessages.length > 0) {
+            const lastCustomerMsg = customerMessages[customerMessages.length - 1];
+            const lastCustomerMs = new Date(lastCustomerMsg.timestamp).getTime();
+            const isExpired24h = !isNaN(lastCustomerMs) && (Date.now() - lastCustomerMs > 24 * 60 * 60 * 1000);
+            waWindowWarn.style.display = isExpired24h ? 'block' : 'none';
+        } else {
+            waWindowWarn.style.display = 'none';
+        }
+    }
     
     // Calculate current AI state
     const humanInterventions = messages.filter(msg => 
@@ -1025,10 +1080,24 @@ function renderConversationMessages(messages) {
            timeStr = formatWhatsAppTime(msg.timestamp);
         }
         
-        // Add tick mark for admin/ai messages
+        // Delivery status tick mark & failure notice for admin/ai messages
         let tickHtml = "";
+        let deliveryErrHtml = "";
         if (msg.sender === 'admin' || msg.sender === 'ai') {
-            tickHtml = "<span>✅</span>";
+            const dStatus = String(msg.delivery_status || '').toLowerCase();
+            if (dStatus === 'failed') {
+                const errText = msg.delivery_error || 'Failed to deliver via WhatsApp';
+                tickHtml = `<span title="${escapeHtmlSafe(errText)}">❌</span>`;
+                deliveryErrHtml = `<div class="msg-delivery-error">⚠️ ${escapeHtmlSafe(errText)}</div>`;
+            } else if (dStatus === 'read') {
+                tickHtml = `<span title="Read" style="color: #53bdeb; font-weight: 700;">✓✓</span>`;
+            } else if (dStatus === 'delivered') {
+                tickHtml = `<span title="Delivered" style="opacity: 0.85; font-weight: 700;">✓✓</span>`;
+            } else if (dStatus === 'sent') {
+                tickHtml = `<span title="Sent" style="opacity: 0.75;">✓</span>`;
+            } else {
+                tickHtml = `<span style="opacity: 0.75;">✅</span>`;
+            }
         }
         
         const deleteSvg = `<svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" style="width: 14px; height: 14px; color: #ef4444;"><path stroke-linecap="round" stroke-linejoin="round" d="M14.74 9l-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022.166m-1.022-.165L18.16 19.673a2.25 2.25 0 01-2.244 2.077H8.084a2.25 2.25 0 01-2.244-2.077L4.772 5.79m14.456 0a48.108 48.108 0 00-3.478-.397m-12 .562c.34-.059.68-.114 1.022-.165m0 0a48.11 48.11 0 013.478-.397m7.5 0v-.916c0-1.18-.91-2.164-2.09-2.201a51.964 51.964 0 00-3.32 0c-1.18.037-2.09 1.022-2.09 2.201v.916m7.5 0a48.667 48.667 0 00-7.5 0" /></svg>`;
@@ -1036,8 +1105,8 @@ function renderConversationMessages(messages) {
         
         const timeHtml = `<div style="font-size: 0.7rem; text-align: right; margin-top: 4px; display: flex; justify-content: flex-end; align-items: center; gap: 4px;">
             ${deleteHtml}
-            <span style="opacity: 0.6; display: flex; align-items: center; gap: 4px;">
-                <span>${timeStr}</span>
+            <span style="display: flex; align-items: center; gap: 4px;">
+                <span style="opacity: 0.6;">${timeStr}</span>
                 ${tickHtml}
             </span>
         </div>`;
@@ -1045,10 +1114,10 @@ function renderConversationMessages(messages) {
         let contentHtml = "";
         if (msg.message && msg.message.startsWith('[Voice Message] ')) {
             const url = msg.message.replace('[Voice Message] ', '');
-            contentHtml = `🎤 Voice Note<br><audio controls src="${url}" style="margin-top:5px; width: 220px;"></audio>`;
+            contentHtml = `🎤 Voice Note<br><audio controls preload="metadata" src="${url}" style="margin-top:5px;"></audio>`;
         } else if (msg.message && msg.message.startsWith('[Audio] ')) {
             const url = msg.message.replace('[Audio] ', '');
-            contentHtml = `👨‍💻 Admin: 🎤 Audio<br><audio controls src="${url}" style="margin-top:5px; width: 220px;"></audio>`;
+            contentHtml = `👨‍💻 Admin: 🎤 Audio<br><audio controls preload="metadata" src="${url}" style="margin-top:5px;"></audio>`;
         } else if (msg.message && msg.message.startsWith('[Image] ')) {
             const url = msg.message.replace('[Image] ', '');
             contentHtml = `👨‍💻 Admin: 🖼️ Image<br><img src="${url}" style="margin-top:5px; max-width: 220px; border-radius: 6px;" />`;
@@ -1061,7 +1130,7 @@ function renderConversationMessages(messages) {
             contentHtml = msg.sender === 'admin' ? `👨‍💻 Admin: ${escapedText}` : escapedText;
         }
         
-        bubble.innerHTML = contentHtml + timeHtml;
+        bubble.innerHTML = contentHtml + deliveryErrHtml + timeHtml;
         (currentDayGroup || chatWindow).appendChild(bubble);
     });
     
@@ -1071,6 +1140,9 @@ function renderConversationMessages(messages) {
 async function loadLeadDetail(lead) {
     currentLeadId = lead.id;
     lastKnownMessagesCount = 0;
+    lastKnownMessagesSignature = '';
+    const waWarn = document.getElementById('wa-window-warning');
+    if (waWarn) waWarn.style.display = 'none';
     
     // Clear unread count locally and inform server
     if (lead.unread_count > 0) {
@@ -1093,6 +1165,9 @@ async function loadLeadDetail(lead) {
     const callStatus = lead.call_status || (lead.called === true ? 'CALLED' : 'NOT_CALLED');
     const isLeadCalled = callStatus === 'CALLED';
     document.getElementById('detail-badges').innerHTML = formatDetailHeaderBadges(lead);
+    if (typeof syncChatAiProfileSelector === 'function') {
+        syncChatAiProfileSelector(lead);
+    }
     
     // Update menu text & icon for called status
     updateMenuCalledState(isLeadCalled);
@@ -1122,9 +1197,136 @@ async function loadLeadDetail(lead) {
         let messages = await response.json();
         messages.sort((a, b) => new Date(a.timestamp || 0) - new Date(b.timestamp || 0));
         lastKnownMessagesCount = messages.length;
+        lastKnownMessagesSignature = computeMessagesSignature(messages);
         renderConversationMessages(messages);
     } catch (error) {
         console.error('Error fetching conversations:', error);
+    }
+}
+
+async function syncChatAiProfileSelector(lead) {
+    const topBar = document.getElementById('action-top-bar');
+    const badgeEl = document.getElementById('chat-lead-ai-badge');
+    const sel = document.getElementById('chat-lead-ai-profile');
+    if (badgeEl) badgeEl.style.display = 'none';
+    if (!sel) {
+        if (topBar) topBar.classList.remove('has-meta-pill');
+        return;
+    }
+    if (!lead) {
+        sel.style.display = 'none';
+        if (topBar) topBar.classList.remove('has-meta-pill');
+        return;
+    }
+
+    const targetLeadId = lead.id;
+    if (!Array.isArray(aiProfilesCache) || aiProfilesCache.length === 0) {
+        try {
+            const res = await fetch('/api/admin/ai-profiles');
+            const data = await res.json();
+            if (data && data.success) {
+                aiProfilesCache = data.profiles || [];
+                currentActiveAiProfileId = data.activeProfileId || null;
+            }
+        } catch (_) {}
+        if (currentLeadId && targetLeadId && currentLeadId !== targetLeadId) return;
+    }
+
+    const isAdLead = Boolean(
+        ['META_CTWA_AD', 'META_AD', 'META_LEAD_AD'].includes(String(lead.source || '').toUpperCase()) ||
+        lead.ad_id ||
+        lead.campaign_id ||
+        lead.ad_headline
+    );
+    const isManualOverride = Boolean(lead.ai_profile_manual === true && lead.ai_profile_id);
+    const rawCampLabel = String(lead.ad_headline || lead.campaign_name || '').trim();
+    const shortCampLabel = rawCampLabel.length > 22 ? rawCampLabel.slice(0, 21) + '…' : rawCampLabel;
+
+    sel.innerHTML = '';
+
+    const defaultOpt = document.createElement('option');
+    defaultOpt.value = '';
+    if (isAdLead) {
+        defaultOpt.textContent = shortCampLabel ? `📣 Ad Default (${shortCampLabel})` : '📣 Ad Default';
+    } else {
+        const activeProf = (aiProfilesCache || []).find(p => p.id === currentActiveAiProfileId);
+        defaultOpt.textContent = activeProf ? `🤖 Default (${activeProf.name})` : '🤖 Default Active AI';
+    }
+    sel.appendChild(defaultOpt);
+
+    const seenIds = new Set();
+    (aiProfilesCache || []).forEach(p => {
+        if (!p || !p.id) return;
+        seenIds.add(p.id);
+        const opt = document.createElement('option');
+        opt.value = p.id;
+        opt.textContent = isAdLead
+            ? `📣 Ad · ${p.name}`
+            : `🧠 ${p.name}${p.id === currentActiveAiProfileId ? ' (Active)' : ''}`;
+        sel.appendChild(opt);
+    });
+
+    const leadProfileId = String(lead.ai_profile_id || '').trim();
+    if (leadProfileId && !seenIds.has(leadProfileId)) {
+        const fallbackOpt = document.createElement('option');
+        fallbackOpt.value = leadProfileId;
+        const fallbackName = lead.ai_profile_name || leadProfileId;
+        fallbackOpt.textContent = isAdLead ? `📣 Ad · ${fallbackName}` : `🧠 ${fallbackName}`;
+        sel.appendChild(fallbackOpt);
+    }
+
+    sel.value = leadProfileId || '';
+    sel.style.display = 'inline-block';
+    sel.classList.toggle('is-ad-lead', isAdLead);
+    sel.classList.toggle('is-manual-override', isManualOverride);
+
+    const selectedLabel = sel.options[sel.selectedIndex]?.textContent || '';
+    if (isManualOverride) {
+        sel.title = `Manual AI Profile Override: ${selectedLabel} (locked against ad campaign default)`;
+    } else if (isAdLead) {
+        sel.title = `Ad Lead AI Profile: ${selectedLabel} — change to manually override`;
+    } else {
+        sel.title = `Chat AI Profile: ${selectedLabel}`;
+    }
+
+    if (topBar) {
+        const hasVisibleMeta = sel.style.display !== 'none' || (badgeEl && badgeEl.style.display !== 'none');
+        topBar.classList.toggle('has-meta-pill', Boolean(hasVisibleMeta));
+    }
+}
+
+async function changeCurrentLeadAiProfile(profileId) {
+    if (!currentLeadId) return;
+    const sel = document.getElementById('chat-lead-ai-profile');
+    const idx = allLeadsCache.findIndex(l => l.id === currentLeadId);
+    const prevLead = idx >= 0 ? { ...allLeadsCache[idx] } : null;
+    const prevVal = prevLead ? String(prevLead.ai_profile_id || '') : '';
+
+    if (sel) sel.disabled = true;
+    try {
+        const res = await fetch(`/api/admin/leads/${currentLeadId}`, {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ ai_profile_id: profileId || '' })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.success) {
+            throw new Error(data.error || 'Failed to update AI profile for this lead.');
+        }
+        if (idx >= 0) {
+            allLeadsCache[idx] = data.lead || {
+                ...allLeadsCache[idx],
+                ai_profile_id: profileId || '',
+                ai_profile_manual: Boolean(profileId)
+            };
+            await syncChatAiProfileSelector(allLeadsCache[idx]);
+        }
+    } catch (err) {
+        alert('Could not switch AI training profile: ' + err.message);
+        if (sel) sel.value = prevVal;
+        if (prevLead) await syncChatAiProfileSelector(prevLead);
+    } finally {
+        if (sel) sel.disabled = false;
     }
 }
 
@@ -1378,12 +1580,8 @@ function callCustomerDirect() {
     const rawPhone = phoneEl.innerText || '';
     const cleanDigits = rawPhone.replace(/[^\d+]/g, '');
     if (cleanDigits) {
-        // Automatically mark as called if not already marked
         if (currentLeadId) {
-            const currentLead = allLeadsCache.find(l => l.id === currentLeadId);
-            if (currentLead && !currentLead.called) {
-                toggleCurrentLeadCalled();
-            }
+            schedulePostCallPrompt(currentLeadId);
         }
         window.location.href = `tel:${cleanDigits}`;
     } else {
@@ -1613,7 +1811,17 @@ async function sendAdminReply() {
         const tickSpan = document.getElementById(tempId);
         if (response.ok) {
             const data = await response.json();
-            if (tickSpan) tickSpan.innerText = '✅';
+            const sentOk = data.sentToWhatsApp !== false;
+            if (tickSpan) {
+                tickSpan.innerText = sentOk ? (data.delivery_status === 'sent' ? '✓' : '✅') : '❌';
+            }
+            if (!sentOk) {
+                const errNotice = document.createElement('div');
+                errNotice.className = 'msg-delivery-error';
+                errNotice.innerText = `⚠️ ${data.error || 'Message saved in dashboard, but WhatsApp delivery failed.'}`;
+                bubble.insertBefore(errNotice, bubble.lastElementChild);
+                alert(`WhatsApp delivery failed: ${data.error || 'Unknown error'}`);
+            }
             
             // Add delete button dynamically if we got the ID
             if (data.id && tickSpan) {
@@ -1633,7 +1841,8 @@ async function sendAdminReply() {
             }
         } else {
             if (tickSpan) tickSpan.innerText = '❌';
-            alert('Failed to send message to WhatsApp');
+            const errData = await response.json().catch(() => ({}));
+            alert(errData.error || 'Failed to send message to WhatsApp');
         }
     } catch (err) {
         console.error(err);
@@ -1645,7 +1854,7 @@ async function sendAdminReply() {
     input.focus();
 }
 
-let mediaRecorder;
+let mediaRecorder = null;
 let audioChunks = [];
 let isRecording = false;
 let voiceRecTimerInterval = null;
@@ -1653,11 +1862,127 @@ let voiceRecSeconds = 0;
 let pendingVoiceFile = null;
 let pendingVoiceUrl = null;
 let voiceCancelRequested = false;
+let voiceAudioCtx = null;
+let voiceSourceNode = null;
+let voiceProcessorNode = null;
+let voiceZeroGainNode = null;
+let voiceStream = null;
+let voicePcmChunks = [];
+let voiceInputSampleRate = 48000;
+let voiceUsePcmCapture = false;
+let voiceSendInFlight = false;
 
 function formatRecTime(sec) {
     const m = Math.floor(sec / 60);
     const s = sec % 60;
     return `${m}:${String(s).padStart(2, '0')}`;
+}
+
+function downsampleFloat32Buffer(buffer, inputRate, targetRate = 16000) {
+    if (!buffer || buffer.length === 0) return new Float32Array(0);
+    if (!inputRate || inputRate <= targetRate) return buffer;
+    const ratio = inputRate / targetRate;
+    const newLength = Math.max(1, Math.round(buffer.length / ratio));
+    const result = new Float32Array(newLength);
+    let offsetResult = 0;
+    let offsetBuffer = 0;
+    while (offsetResult < result.length) {
+        const nextOffsetBuffer = Math.min(buffer.length, Math.round((offsetResult + 1) * ratio));
+        let accum = 0;
+        let count = 0;
+        for (let i = offsetBuffer; i < nextOffsetBuffer; i++) {
+            accum += buffer[i];
+            count++;
+        }
+        result[offsetResult] = count > 0 ? (accum / count) : 0;
+        offsetResult++;
+        offsetBuffer = nextOffsetBuffer;
+    }
+    return result;
+}
+
+function encodeWavFromFloat32(samples, sampleRate = 16000) {
+    const numSamples = samples.length;
+    const buffer = new ArrayBuffer(44 + numSamples * 2);
+    const view = new DataView(buffer);
+    const writeString = (offset, str) => {
+        for (let i = 0; i < str.length; i++) {
+            view.setUint8(offset + i, str.charCodeAt(i));
+        }
+    };
+
+    writeString(0, 'RIFF');
+    view.setUint32(4, 36 + numSamples * 2, true);
+    writeString(8, 'WAVE');
+    writeString(12, 'fmt ');
+    view.setUint32(16, 16, true); // PCM chunk size
+    view.setUint16(20, 1, true);  // PCM format
+    view.setUint16(22, 1, true);  // Mono
+    view.setUint32(24, sampleRate, true);
+    view.setUint32(28, sampleRate * 2, true); // Byte rate (16-bit mono)
+    view.setUint16(32, 2, true);  // Block align
+    view.setUint16(34, 16, true); // Bits per sample
+    writeString(36, 'data');
+    view.setUint32(40, numSamples * 2, true);
+
+    let offset = 44;
+    for (let i = 0; i < numSamples; i++) {
+        const s = Math.max(-1, Math.min(1, samples[i]));
+        view.setInt16(offset, s < 0 ? s * 0x8000 : s * 0x7FFF, true);
+        offset += 2;
+    }
+    return new Blob([view], { type: 'audio/wav' });
+}
+
+function cleanupVoiceCaptureNodes() {
+    try {
+        if (voiceProcessorNode) {
+            voiceProcessorNode.onaudioprocess = null;
+            voiceProcessorNode.disconnect();
+        }
+    } catch (_) {}
+    try {
+        if (voiceZeroGainNode) voiceZeroGainNode.disconnect();
+    } catch (_) {}
+    try {
+        if (voiceSourceNode) voiceSourceNode.disconnect();
+    } catch (_) {}
+    try {
+        if (voiceStream) {
+            voiceStream.getTracks().forEach(track => track.stop());
+        }
+    } catch (_) {}
+    try {
+        if (voiceAudioCtx && voiceAudioCtx.state !== 'closed') {
+            voiceAudioCtx.close().catch(() => {});
+        }
+    } catch (_) {}
+    voiceProcessorNode = null;
+    voiceZeroGainNode = null;
+    voiceSourceNode = null;
+    voiceStream = null;
+    voiceAudioCtx = null;
+}
+
+function showVoiceNotePreview(audioBlob, fileObj) {
+    pendingVoiceFile = fileObj;
+    if (pendingVoiceUrl) URL.revokeObjectURL(pendingVoiceUrl);
+    pendingVoiceUrl = URL.createObjectURL(audioBlob);
+
+    const player = document.getElementById('voice-preview-player');
+    const liveBox = document.getElementById('voice-rec-live');
+    const previewBox = document.getElementById('voice-rec-preview');
+    const sendBtn = document.getElementById('voice-send-btn');
+    if (sendBtn) {
+        sendBtn.disabled = false;
+        sendBtn.innerText = 'Send ➤';
+    }
+    if (player) {
+        player.src = pendingVoiceUrl;
+        try { player.load(); } catch (_) {}
+    }
+    if (liveBox) liveBox.style.display = 'none';
+    if (previewBox) previewBox.style.display = 'flex';
 }
 
 async function toggleVoiceRecording() {
@@ -1670,43 +1995,89 @@ async function toggleVoiceRecording() {
 
 async function startRecording() {
     if (!currentLeadId || isRecording) return;
+
+    // Create and resume AudioContext synchronously inside the user tap gesture for iOS Safari
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    let preCtx = null;
+    if (AudioCtx) {
+        try {
+            preCtx = new AudioCtx();
+            if (preCtx.state === 'suspended') {
+                preCtx.resume().catch(() => {});
+            }
+        } catch (_) {
+            preCtx = null;
+        }
+    }
+
     try {
-        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-        mediaRecorder = new MediaRecorder(stream);
-        audioChunks = [];
+        let stream;
+        try {
+            stream = await navigator.mediaDevices.getUserMedia({
+                audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
+            });
+        } catch (_) {
+            stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        }
+
         voiceCancelRequested = false;
         pendingVoiceFile = null;
+        voicePcmChunks = [];
+        audioChunks = [];
+        voiceStream = stream;
 
-        mediaRecorder.ondataavailable = (event) => {
-            if (event.data.size > 0) audioChunks.push(event.data);
-        };
-
-        mediaRecorder.onstop = () => {
-            clearInterval(voiceRecTimerInterval);
-            stream.getTracks().forEach(track => track.stop());
-
-            if (voiceCancelRequested) {
-                voiceCancelRequested = false;
-                return;
+        if (preCtx && typeof preCtx.createScriptProcessor === 'function') {
+            if (preCtx.state === 'suspended') {
+                await preCtx.resume().catch(() => {});
             }
+            voiceUsePcmCapture = true;
+            voiceAudioCtx = preCtx;
+            voiceInputSampleRate = preCtx.sampleRate || 48000;
+            voiceSourceNode = preCtx.createMediaStreamSource(stream);
+            voiceProcessorNode = preCtx.createScriptProcessor(4096, 1, 1);
+            voiceZeroGainNode = preCtx.createGain();
+            voiceZeroGainNode.gain.value = 0;
 
-            const detectedMime = mediaRecorder.mimeType || (audioChunks[0] && audioChunks[0].type) || 'audio/webm';
-            const ext = detectedMime.includes('mp4') ? 'm4a' : (detectedMime.includes('ogg') ? 'ogg' : 'webm');
-            const audioBlob = new Blob(audioChunks, { type: detectedMime });
-            pendingVoiceFile = new File([audioBlob], `voice-note-${Date.now()}.${ext}`, { type: detectedMime });
+            voiceProcessorNode.onaudioprocess = (event) => {
+                if (!isRecording || voiceCancelRequested) return;
+                const channel = event.inputBuffer.getChannelData(0);
+                voicePcmChunks.push(new Float32Array(channel));
+            };
 
-            if (pendingVoiceUrl) URL.revokeObjectURL(pendingVoiceUrl);
-            pendingVoiceUrl = URL.createObjectURL(audioBlob);
+            voiceSourceNode.connect(voiceProcessorNode);
+            voiceProcessorNode.connect(voiceZeroGainNode);
+            voiceZeroGainNode.connect(preCtx.destination);
+        } else {
+            // Fallback to MediaRecorder if Web Audio ScriptProcessor is unavailable
+            if (preCtx && preCtx.state !== 'closed') {
+                preCtx.close().catch(() => {});
+            }
+            voiceUsePcmCapture = false;
+            mediaRecorder = new MediaRecorder(stream);
 
-            const player = document.getElementById('voice-preview-player');
-            const liveBox = document.getElementById('voice-rec-live');
-            const previewBox = document.getElementById('voice-rec-preview');
-            if (player) player.src = pendingVoiceUrl;
-            if (liveBox) liveBox.style.display = 'none';
-            if (previewBox) previewBox.style.display = 'flex';
-        };
+            mediaRecorder.ondataavailable = (event) => {
+                if (event.data && event.data.size > 0) audioChunks.push(event.data);
+            };
 
-        mediaRecorder.start();
+            mediaRecorder.onstop = () => {
+                clearInterval(voiceRecTimerInterval);
+                cleanupVoiceCaptureNodes();
+
+                if (voiceCancelRequested) {
+                    voiceCancelRequested = false;
+                    return;
+                }
+
+                const detectedMime = mediaRecorder.mimeType || (audioChunks[0] && audioChunks[0].type) || 'audio/webm';
+                const ext = detectedMime.includes('mp4') ? 'm4a' : (detectedMime.includes('ogg') ? 'ogg' : 'webm');
+                const audioBlob = new Blob(audioChunks, { type: detectedMime });
+                const fileObj = new File([audioBlob], `voice-note-${Date.now()}.${ext}`, { type: detectedMime });
+                showVoiceNotePreview(audioBlob, fileObj);
+            };
+
+            mediaRecorder.start(250);
+        }
+
         isRecording = true;
         voiceRecSeconds = 0;
 
@@ -1727,26 +2098,71 @@ async function startRecording() {
             if (timerEl) timerEl.innerText = formatRecTime(voiceRecSeconds);
         }, 1000);
     } catch (err) {
+        if (preCtx && preCtx.state !== 'closed') {
+            preCtx.close().catch(() => {});
+        }
+        cleanupVoiceCaptureNodes();
         console.error('Microphone access denied or error:', err);
-        alert('Could not access microphone.');
+        alert('Could not access microphone. Please allow microphone permission and try again.');
     }
 }
 
 function stopAndPreviewRecording() {
-    if (isRecording && mediaRecorder && mediaRecorder.state !== 'inactive') {
+    if (!isRecording) return;
+    isRecording = false;
+    clearInterval(voiceRecTimerInterval);
+    document.getElementById('voice-record-btn')?.classList.remove('recording');
+
+    if (voiceUsePcmCapture) {
+        const chunks = voicePcmChunks;
+        const inputRate = voiceInputSampleRate || 48000;
+        voicePcmChunks = [];
+        voiceUsePcmCapture = false;
+        cleanupVoiceCaptureNodes();
+
+        const totalLength = chunks.reduce((sum, arr) => sum + arr.length, 0);
+        if (totalLength === 0) {
+            cancelVoiceRecording();
+            alert('No audio was captured. Please try speaking again.');
+            return;
+        }
+        const merged = new Float32Array(totalLength);
+        let offset = 0;
+        for (const chunk of chunks) {
+            merged.set(chunk, offset);
+            offset += chunk.length;
+        }
+        const downsampled = downsampleFloat32Buffer(merged, inputRate, 16000);
+        const wavBlob = encodeWavFromFloat32(downsampled, 16000);
+        const wavFile = new File([wavBlob], `voice-note-${Date.now()}.wav`, { type: 'audio/wav' });
+        showVoiceNotePreview(wavBlob, wavFile);
+    } else if (mediaRecorder && mediaRecorder.state !== 'inactive') {
         mediaRecorder.stop();
-        isRecording = false;
-        document.getElementById('voice-record-btn')?.classList.remove('recording');
+    } else {
+        cleanupVoiceCaptureNodes();
     }
 }
 
 function cancelVoiceRecording() {
     clearInterval(voiceRecTimerInterval);
-    if (isRecording && mediaRecorder && mediaRecorder.state !== 'inactive') {
+    if (isRecording) {
         voiceCancelRequested = true;
-        mediaRecorder.stop();
         isRecording = false;
+        if (voiceUsePcmCapture) {
+            voicePcmChunks = [];
+            voiceUsePcmCapture = false;
+            cleanupVoiceCaptureNodes();
+            voiceCancelRequested = false;
+        } else if (mediaRecorder && mediaRecorder.state !== 'inactive') {
+            mediaRecorder.stop();
+        } else {
+            cleanupVoiceCaptureNodes();
+            voiceCancelRequested = false;
+        }
+    } else {
+        cleanupVoiceCaptureNodes();
     }
+
     document.getElementById('voice-record-btn')?.classList.remove('recording');
     const bar = document.getElementById('voice-recorder-bar');
     if (bar) bar.style.display = 'none';
@@ -1754,6 +2170,7 @@ function cancelVoiceRecording() {
     if (player) {
         player.pause();
         player.removeAttribute('src');
+        try { player.load(); } catch (_) {}
     }
     if (pendingVoiceUrl) {
         URL.revokeObjectURL(pendingVoiceUrl);
@@ -1763,13 +2180,28 @@ function cancelVoiceRecording() {
 }
 
 async function confirmSendVoiceRecording() {
-    if (!pendingVoiceFile) return;
+    if (!pendingVoiceFile || voiceSendInFlight) return;
+    voiceSendInFlight = true;
+    const sendBtn = document.getElementById('voice-send-btn');
+    if (sendBtn) {
+        sendBtn.disabled = true;
+        sendBtn.innerText = 'Sending...';
+    }
     const fileToSend = pendingVoiceFile;
+    pendingVoiceFile = null;
     cancelVoiceRecording();
-    await uploadFileToWhatsApp(fileToSend, 'audio');
+    try {
+        await uploadFileToWhatsApp(fileToSend, 'audio', { isVoiceNote: true });
+    } finally {
+        voiceSendInFlight = false;
+        if (sendBtn) {
+            sendBtn.disabled = false;
+            sendBtn.innerText = 'Send ➤';
+        }
+    }
 }
 
-async function uploadFileToWhatsApp(file, type) {
+async function uploadFileToWhatsApp(file, type, options = {}) {
     if (!currentLeadId || !file) return;
 
     // Determine type if not provided
@@ -1783,6 +2215,9 @@ async function uploadFileToWhatsApp(file, type) {
     const formData = new FormData();
     formData.append('file', file);
     formData.append('type', type);
+    if (options && options.isVoiceNote) {
+        formData.append('is_voice_note', 'true');
+    }
 
     const chatWindow = document.getElementById('chat-window');
     const bubble = document.createElement('div');
@@ -1790,12 +2225,13 @@ async function uploadFileToWhatsApp(file, type) {
     
     const timeStr = formatWhatsAppTime(Date.now());
     const tempId = 'tick-' + Date.now();
-    const timeHtml = `<div style="font-size: 0.7rem; opacity: 0.6; text-align: right; margin-top: 4px; display: flex; justify-content: flex-end; align-items: center; gap: 4px;">
-        <span>${timeStr}</span>
+    const timeHtml = `<div style="font-size: 0.7rem; text-align: right; margin-top: 4px; display: flex; justify-content: flex-end; align-items: center; gap: 4px;">
+        <span style="opacity: 0.6;">${timeStr}</span>
         <span id="${tempId}">🕓</span>
     </div>`;
     
-    bubble.innerHTML = `👨‍💻 Admin: Sending [${type}]...` + timeHtml;
+    const sendingLabel = options?.isVoiceNote ? '🎤 Voice Note' : `[${type}]`;
+    bubble.innerHTML = `👨‍💻 Admin: Sending ${sendingLabel}...` + timeHtml;
     const targetGroup = appendTodayDividerIfNeeded(chatWindow);
     targetGroup.appendChild(bubble);
     chatWindow.scrollTop = chatWindow.scrollHeight;
@@ -1806,21 +2242,9 @@ async function uploadFileToWhatsApp(file, type) {
             body: formData
         });
         
-        const tickSpan = document.getElementById(tempId);
         if (response.ok) {
             const data = await response.json();
-            if (tickSpan) tickSpan.innerText = '✅';
-            
-            // Add delete button dynamically if we got the ID
-            if (data.id && tickSpan) {
-                const deleteSvg = `<svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" style="width: 14px; height: 14px; color: #ef4444;"><path stroke-linecap="round" stroke-linejoin="round" d="M14.74 9l-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022.166m-1.022-.165L18.16 19.673a2.25 2.25 0 01-2.244 2.077H8.084a2.25 2.25 0 01-2.244-2.077L4.772 5.79m14.456 0a48.108 48.108 0 00-3.478-.397m-12 .562c.34-.059.68-.114 1.022-.165m0 0a48.11 48.11 0 013.478-.397m7.5 0v-.916c0-1.18-.91-2.164-2.09-2.201a51.964 51.964 0 00-3.32 0c-1.18.037-2.09 1.022-2.09 2.201v.916m7.5 0a48.667 48.667 0 00-7.5 0" /></svg>`;
-                const deleteBtn = document.createElement('button');
-                deleteBtn.innerHTML = deleteSvg;
-                deleteBtn.title = "Delete message";
-                deleteBtn.style = "background:none; border:none; cursor:pointer; padding: 0; opacity: 1; margin-right: 4px; display: flex; align-items: center;";
-                deleteBtn.onclick = function() { deleteMessage(data.id, this); };
-                tickSpan.parentNode.insertBefore(deleteBtn, tickSpan.previousSibling);
-            }
+            const sentOk = data.sentToWhatsApp !== false;
             
             // Automatically pause AI locally since admin sent media
             if (!isAiPaused) {
@@ -1828,17 +2252,41 @@ async function uploadFileToWhatsApp(file, type) {
                 updateToggleBtn();
             }
             
-            // Update bubble text to show it sent
+            // Update bubble content first so tick & delete controls persist
             let mediaHtml = `<a href="${data.url}" target="_blank">View File</a>`;
-            if (type === 'audio') mediaHtml = `<br><audio controls src="${data.url}" style="margin-top:5px; width: 220px;"></audio>`;
+            if (type === 'audio') mediaHtml = `<br><audio controls preload="metadata" src="${data.url}" style="margin-top:5px;"></audio>`;
             else if (type === 'image') mediaHtml = `<br><img src="${data.url}" style="margin-top:5px; max-width: 220px; border-radius: 6px;" />`;
             else if (type === 'video') mediaHtml = `<br><video controls src="${data.url}" style="margin-top:5px; max-width: 220px; border-radius: 6px;"></video>`;
-            
-            bubble.innerHTML = `👨‍💻 Admin: [${type.toUpperCase()}] ${mediaHtml}` + timeHtml;
-            if (tickSpan) document.getElementById(tempId).innerText = '✅'; // re-assign since innerHTML replaced it
+
+            const deliveryErrHtml = !sentOk
+                ? `<div class="msg-delivery-error">⚠️ ${escapeHtmlSafe(data.error || 'Media saved in dashboard, but WhatsApp delivery failed.')}</div>`
+                : '';
+
+            const labelHtml = options?.isVoiceNote ? '🎤 Voice Note' : `[${type.toUpperCase()}]`;
+            bubble.innerHTML = `👨‍💻 Admin: ${labelHtml} ${mediaHtml}` + deliveryErrHtml + timeHtml;
+
+            const updatedTickSpan = document.getElementById(tempId);
+            if (updatedTickSpan) {
+                updatedTickSpan.innerText = sentOk ? (data.delivery_status === 'sent' ? '✓' : '✅') : '❌';
+                if (data.id) {
+                    const deleteSvg = `<svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" style="width: 14px; height: 14px; color: #ef4444;"><path stroke-linecap="round" stroke-linejoin="round" d="M14.74 9l-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022.166m-1.022-.165L18.16 19.673a2.25 2.25 0 01-2.244 2.077H8.084a2.25 2.25 0 01-2.244-2.077L4.772 5.79m14.456 0a48.108 48.108 0 00-3.478-.397m-12 .562c.34-.059.68-.114 1.022-.165m0 0a48.11 48.11 0 013.478-.397m7.5 0v-.916c0-1.18-.91-2.164-2.09-2.201a51.964 51.964 0 00-3.32 0c-1.18.037-2.09 1.022-2.09 2.201v.916m7.5 0a48.667 48.667 0 00-7.5 0" /></svg>`;
+                    const deleteBtn = document.createElement('button');
+                    deleteBtn.innerHTML = deleteSvg;
+                    deleteBtn.title = "Delete message";
+                    deleteBtn.style = "background:none; border:none; cursor:pointer; padding: 0; opacity: 1; margin-right: 4px; display: flex; align-items: center;";
+                    deleteBtn.onclick = function() { deleteMessage(data.id, this); };
+                    updatedTickSpan.parentNode.insertBefore(deleteBtn, updatedTickSpan.previousSibling);
+                }
+            }
+
+            if (!sentOk) {
+                alert(`WhatsApp media delivery failed: ${data.error || 'Unknown error'}`);
+            }
         } else {
+            const tickSpan = document.getElementById(tempId);
             if (tickSpan) tickSpan.innerText = '❌';
-            alert('Failed to send media to WhatsApp');
+            const errData = await response.json().catch(() => ({}));
+            alert(errData.error || 'Failed to send media to WhatsApp');
         }
     } catch (err) {
         console.error(err);
@@ -1865,7 +2313,7 @@ function handleMediaUpload(event) {
     } else if (file.type.startsWith('video/')) {
         container.innerHTML = `<video controls src="${objectUrl}" style="max-width: 100%; max-height: 300px; border-radius: 4px;"></video>`;
     } else if (file.type.startsWith('audio/')) {
-        container.innerHTML = `<audio controls src="${objectUrl}" style="max-width: 100%;"></audio>`;
+        container.innerHTML = `<audio controls preload="metadata" src="${objectUrl}" style="max-width: 100%;"></audio>`;
     } else {
         container.innerHTML = `<div style="padding: 40px; font-weight: bold;">📄 Document selected</div>`;
     }
@@ -2018,6 +2466,10 @@ async function fetchConnectedAccounts() {
 
                 if (p.instagram_business_account) {
                     if (igEl) igEl.innerText = `@${p.instagram_business_account.username || 'Connected'}`;
+                } else if (p.connected_instagram_account) {
+                    if (igEl) igEl.innerText = `@${p.connected_instagram_account.username || 'Connected'}`;
+                } else if (p.resolved_instagram_actor_id) {
+                    if (igEl) igEl.innerText = p.instagram_connection_type === 'page_backed' ? 'Page-Backed IG' : 'Connected via Page';
                 } else {
                     if (igEl) igEl.innerText = 'Linked via Page';
                 }
@@ -2041,6 +2493,7 @@ async function fetchConnectedAccounts() {
                 }
             }
             populateWhatsAppNumbers();
+            if (typeof updatePlacementIgStatus === 'function') updatePlacementIgStatus();
         } else {
             connectedAdAccounts = [];
             connectedPages = [];
@@ -2231,6 +2684,11 @@ function renderCampaignsTable() {
 
             const rawBudget = c.dailyBudget !== undefined && c.dailyBudget !== null && c.dailyBudget !== '' ? c.dailyBudget : (c.budget || '500');
             const displayBudget = Number(rawBudget) > 0 ? `₹${rawBudget}/day` : (rawBudget === 0 || rawBudget === '0' ? 'Account Budget' : `₹${rawBudget}/day`);
+            const spendNum = Number(c.spend || 0);
+            const displaySpend = `₹${spendNum.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+            const spendHtml = !isDraft
+                ? `<div style="font-size: 0.72rem; font-weight: 700; margin-top: 2px; color: ${spendNum > 0 ? '#059669' : 'var(--text-secondary)'};">Spent: ${displaySpend}</div>`
+                : '';
             const displayName = c.name || 'Untitled Campaign';
             const displayId = c.meta_campaign_id || c.id || 'N/A';
             const displayDest = c.destinationType || c.objective || 'WHATSAPP';
@@ -2286,7 +2744,7 @@ function renderCampaignsTable() {
                 <td style="padding: 8px 12px; border-right: 1px solid var(--border-color); vertical-align: middle;">
                     <span style="font-size: 0.75rem; background: var(--table-header-bg); padding: 3px 8px; border-radius: 4px; border: 1px solid var(--border-color); display: inline-block; font-weight: 600;">${friendlyDest}</span>
                 </td>
-                <td style="padding: 8px 12px; font-weight: 700; border-right: 1px solid var(--border-color); color: var(--text-primary); vertical-align: middle; white-space: nowrap; font-size: 0.85rem;">${displayBudget}</td>
+                <td style="padding: 8px 12px; font-weight: 700; border-right: 1px solid var(--border-color); color: var(--text-primary); vertical-align: middle; white-space: nowrap; font-size: 0.85rem;">${displayBudget}${spendHtml}</td>
                 <td style="padding: 8px 12px; border-right: 1px solid var(--border-color); vertical-align: middle; text-align: center; white-space: nowrap;">${approvedBadge}</td>
                 <td style="padding: 8px 12px; border-right: 1px solid var(--border-color); vertical-align: middle; text-align: center; white-space: nowrap;">
                     <span style="color: ${statusColor}; font-weight: 700; font-size: 0.8rem;">● ${statusUpper}</span>
@@ -2326,8 +2784,8 @@ function renderCampaignsTable() {
                             <span class="campaign-info-value">${friendlyDest}</span>
                         </div>
                         <div class="campaign-info-cell">
-                            <span class="campaign-info-label">Budget</span>
-                            <span class="campaign-info-value">${displayBudget}</span>
+                            <span class="campaign-info-label">Budget &amp; Spent</span>
+                            <span class="campaign-info-value">${displayBudget}${!isDraft ? ` · <span style="color:${spendNum > 0 ? '#059669' : 'var(--text-secondary)'};">Spent ${displaySpend}</span>` : ''}</span>
                         </div>
                         <div class="campaign-info-cell">
                             <span class="campaign-info-label">Stage</span>
@@ -2574,13 +3032,20 @@ function validateWelcomeMessage() {
     const prefillErrorEl = document.getElementById('camp-prefilled-error');
     if (prefillEl) {
         const plen = (prefillEl.value || '').length;
-        const pOver = plen > 300;
+        const pOver = plen > 80;
         if (prefillCountEl) {
-            prefillCountEl.innerText = `${plen} / 300`;
+            prefillCountEl.innerText = `${plen} / 80`;
             prefillCountEl.style.color = pOver ? '#dc2626' : 'var(--text-secondary)';
         }
         prefillEl.style.borderColor = pOver ? '#dc2626' : 'var(--border-color)';
-        if (prefillErrorEl) prefillErrorEl.style.display = pOver ? 'block' : 'none';
+        if (prefillErrorEl) {
+            if (pOver) {
+                prefillErrorEl.innerText = `⚠️ Pre-filled message cannot exceed 80 characters (Meta limit). Currently ${plen} / 80.`;
+                prefillErrorEl.style.display = 'block';
+            } else {
+                prefillErrorEl.style.display = 'none';
+            }
+        }
         if (pOver) ok = false;
     }
     return ok;
@@ -2672,6 +3137,30 @@ function validateCampaignCreativeFields() {
             }
         }
     }
+
+    const dest = document.getElementById('camp-destination')?.value || 'WHATSAPP';
+    const prefillEl = document.getElementById('camp-prefilled-message');
+    const prefillCountEl = document.getElementById('camp-prefilled-count');
+    const prefillErrorEl = document.getElementById('camp-prefilled-error');
+    if (prefillEl) {
+        const len = (prefillEl.value || '').length;
+        const pOver = len > 80;
+        if (prefillCountEl) {
+            prefillCountEl.innerText = `${len} / 80`;
+            prefillCountEl.style.color = pOver ? '#dc2626' : 'var(--text-secondary)';
+        }
+        prefillEl.style.borderColor = pOver ? '#dc2626' : 'var(--border-color)';
+        if (prefillErrorEl) {
+            if (pOver) {
+                prefillErrorEl.innerText = `⚠️ Pre-filled message cannot exceed 80 characters (Meta limit). Currently ${len} / 80.`;
+                prefillErrorEl.style.display = 'block';
+            } else {
+                prefillErrorEl.style.display = 'none';
+            }
+        }
+        if (dest === 'WHATSAPP' && pOver) ok = false;
+    }
+
     return ok;
 }
 
@@ -2740,10 +3229,17 @@ function validateCampaignForm() {
     const errors = [];
     const dest = document.getElementById('camp-destination')?.value || 'WHATSAPP';
     if (dest === 'WHATSAPP' && !validateWelcomeMessage()) {
-        errors.push('Welcome / Pre-filled message cannot exceed 300 characters.');
+        const prefillLen = (document.getElementById('camp-prefilled-message')?.value || '').length;
+        const welcomeLen = (document.getElementById('camp-welcome-message')?.value || '').length;
+        if (prefillLen > 80) {
+            errors.push(`Pre-filled message cannot exceed 80 characters (Meta limit). Currently ${prefillLen} / 80.`);
+        }
+        if (welcomeLen > 300) {
+            errors.push('Welcome message cannot exceed 300 characters.');
+        }
     }
     if (!validateCampaignCreativeFields()) {
-        errors.push('Ad copy exceeds Meta maximum character limits.');
+        errors.push('Ad copy or pre-filled message exceeds Meta maximum character limits.');
     }
     if (!validateBudgetField()) {
         errors.push(`Daily budget must be at least ₹${metaMinDailyBudget || 94}.`);
@@ -2767,9 +3263,78 @@ function validateCampaignForm() {
     return errors.length === 0;
 }
 
+async function populateCampaignAiProfiles(selectedId = '', selectedLeadType = 'AUTO') {
+    const profSel = document.getElementById('camp-ai-profile');
+    const typeSel = document.getElementById('camp-lead-type');
+    if (typeSel) typeSel.value = selectedLeadType || 'AUTO';
+    if (!profSel) return;
+
+    if (!Array.isArray(aiProfilesCache) || aiProfilesCache.length === 0) {
+        try {
+            const res = await fetch('/api/admin/ai-profiles');
+            const data = await res.json();
+            if (data.success) {
+                aiProfilesCache = data.profiles || [];
+                currentActiveAiProfileId = data.activeProfileId || null;
+            }
+        } catch (_) {}
+    }
+
+    profSel.innerHTML = '<option value="">🤖 Use Default Active AI Profile</option>';
+    (aiProfilesCache || []).forEach(p => {
+        const opt = document.createElement('option');
+        opt.value = p.id;
+        opt.innerText = `🧠 ${p.name}${p.id === currentActiveAiProfileId ? ' (Active Default)' : ''}`;
+        profSel.appendChild(opt);
+    });
+    profSel.value = selectedId || '';
+}
+
+let currentLivePlacementRestrictionMsg = '';
+
+function updatePlacementIgStatus(liveRestrictedMsg) {
+    if (typeof liveRestrictedMsg === 'string') {
+        currentLivePlacementRestrictionMsg = liveRestrictedMsg;
+    }
+    const statusEl = document.getElementById('camp-placement-ig-status');
+    if (!statusEl) return;
+
+    const placements = document.getElementById('camp-placements')?.value || 'ADVANTAGE_PLUS';
+    const page = Array.isArray(connectedPages) && connectedPages.length > 0 ? connectedPages[0] : null;
+    const connType = page?.instagram_connection_type || (page?.instagram_business_account?.id ? 'business' : (page?.connected_instagram_account?.id ? 'connected' : (page?.resolved_instagram_actor_id ? 'page_backed' : 'none')));
+    const igUsername = page?.instagram_business_account?.username || page?.connected_instagram_account?.username || '';
+    const includesInstagram = placements !== 'FACEBOOK_ONLY';
+
+    const parts = [];
+    if (placements === 'ADVANTAGE_PLUS') {
+        parts.push('<div style="color:#0284c7; font-weight:600;">⚡ Advantage+ Placements active — Meta auto-optimizes delivery across all eligible Facebook, Instagram, Stories, Reels &amp; Feed surfaces.</div>');
+    } else if (placements === 'FACEBOOK_ONLY') {
+        parts.push('<div style="color:var(--text-secondary);">📘 Delivering on Facebook placements only.</div>');
+    }
+
+    if (includesInstagram) {
+        if (connType === 'business' || connType === 'connected' || connType === 'page_instagram') {
+            const handle = igUsername ? ` (@${escapeHtmlSafe(igUsername)})` : '';
+            parts.push(`<div style="color:#15803d; font-weight:600; margin-top:2px;">✅ Instagram account connected${handle} — ready for Instagram Feed, Stories &amp; Reels.</div>`);
+        } else if (connType === 'page_backed') {
+            parts.push('<div style="color:#b45309; margin-top:2px;">ℹ️ Using Facebook Page-backed Instagram identity. Link a Professional Instagram account to your Page for full IG profile branding.</div>');
+        } else if (page) {
+            parts.push('<div style="color:#b45309; margin-top:2px;">⚠️ No linked Instagram account detected on this Page — Meta will deliver using a Page-backed identity or Facebook placements.</div>');
+        }
+    }
+
+    if (currentLivePlacementRestrictionMsg) {
+        parts.push(`<div style="color:#b45309; background:rgba(245,158,11,0.12); border:1px solid rgba(245,158,11,0.35); border-radius:6px; padding:5px 8px; margin-top:5px;">${escapeHtmlSafe(currentLivePlacementRestrictionMsg)}</div>`);
+    }
+
+    statusEl.innerHTML = parts.join('');
+    statusEl.style.display = parts.length > 0 ? 'block' : 'none';
+}
+
 function openNewCampaignModal() {
     editingCampaignDraftId = null;
     editingLiveCampaignId = null;
+    currentLivePlacementRestrictionMsg = '';
     const saveBtn = document.getElementById('camp-save-draft-btn');
     if (saveBtn) saveBtn.innerText = '💾 Save Draft';
     const liveBanner = document.getElementById('camp-live-edit-banner');
@@ -2782,6 +3347,8 @@ function openNewCampaignModal() {
     if (waSelEl) waSelEl.disabled = false;
     const waNumEl = document.getElementById('camp-whatsapp-number');
     if (waNumEl) waNumEl.disabled = false;
+    const plEl = document.getElementById('camp-placements');
+    if (plEl) plEl.value = 'ADVANTAGE_PLUS';
     document.getElementById('campaign-modal').style.display = 'flex';
     uploadedAdImagePublicUrl = '';
     uploadedAdImageHash = '';
@@ -2805,6 +3372,8 @@ function openNewCampaignModal() {
     validateBudgetField();
     validateAgeRange();
     validateLocationConflicts();
+    updatePlacementIgStatus('');
+    populateCampaignAiProfiles('', 'AUTO');
     fetchUserGeoLocation();
     
     // Set default start date and time if empty
@@ -3196,6 +3765,30 @@ async function editLiveCampaign(id) {
         const genderRadio = document.querySelector(`input[name="camp-gender"][value="${genderVal}"]`);
         if (genderRadio) genderRadio.checked = true;
 
+        // Infer placements from live Meta targeting and detect any restricted positions (e.g. Reels only)
+        const livePlatforms = Array.isArray(rawT.publisher_platforms) ? rawT.publisher_platforms.map(p => String(p).toLowerCase()) : [];
+        let inferredLivePlacement = 'ADVANTAGE_PLUS';
+        if (livePlatforms.length > 0) {
+            const hasFb = livePlatforms.includes('facebook');
+            const hasIg = livePlatforms.includes('instagram');
+            if (hasIg && !hasFb && livePlatforms.length === 1) inferredLivePlacement = 'INSTAGRAM_ONLY';
+            else if (hasFb && !hasIg && livePlatforms.length === 1) inferredLivePlacement = 'FACEBOOK_ONLY';
+            else inferredLivePlacement = 'BOTH';
+        }
+        setVal('camp-placements', inferredLivePlacement);
+
+        const restrictedPosParts = [];
+        if (Array.isArray(rawT.facebook_positions) && rawT.facebook_positions.length > 0) {
+            restrictedPosParts.push(`Facebook: ${rawT.facebook_positions.join(', ')}`);
+        }
+        if (Array.isArray(rawT.instagram_positions) && rawT.instagram_positions.length > 0) {
+            restrictedPosParts.push(`Instagram: ${rawT.instagram_positions.join(', ')}`);
+        }
+        const livePosRestrictionMsg = restrictedPosParts.length > 0
+            ? `⚠️ Live Meta Ad Set has specific placement position restrictions (${restrictedPosParts.join(' • ')}). Updating placements here will reset to your selected mode.`
+            : '';
+        updatePlacementIgStatus(livePosRestrictionMsg);
+
         selectedLocations = [];
         const geo = rawT.geo_locations || {};
         if (Array.isArray(geo.regions)) {
@@ -3261,6 +3854,7 @@ async function editLiveCampaign(id) {
 
         fetchUserGeoLocation();
         populateWhatsAppNumbers();
+        populateCampaignAiProfiles(d.aiProfileId || '', d.leadType || 'AUTO');
         validateWelcomeMessage();
         validateCampaignCreativeFields();
         validateBudgetField();
@@ -3337,7 +3931,24 @@ function editCampaignDraft(id) {
     setVal('camp-welcome-message', draft.welcomeMessage || 'Hi! Please let us know how we can help you.');
     setVal('camp-prefilled-message', draft.prefilledMessage || 'Hello! Can I get more info on this?');
 
-    setVal('camp-placements', draft.placements || 'BOTH');
+    const validPlacements = ['ADVANTAGE_PLUS', 'BOTH', 'INSTAGRAM_ONLY', 'FACEBOOK_ONLY'];
+    let resolvedDraftPlacement = validPlacements.includes(draft.placements) ? draft.placements : null;
+    if (!resolvedDraftPlacement) {
+        const draftPlatforms = Array.isArray(draft.targeting?.publisher_platforms)
+            ? draft.targeting.publisher_platforms.map(p => String(p).toLowerCase())
+            : [];
+        if (draftPlatforms.length === 0) {
+            resolvedDraftPlacement = 'ADVANTAGE_PLUS';
+        } else if (draftPlatforms.length === 1 && draftPlatforms[0] === 'instagram') {
+            resolvedDraftPlacement = 'INSTAGRAM_ONLY';
+        } else if (draftPlatforms.length === 1 && draftPlatforms[0] === 'facebook') {
+            resolvedDraftPlacement = 'FACEBOOK_ONLY';
+        } else {
+            resolvedDraftPlacement = 'BOTH';
+        }
+    }
+    setVal('camp-placements', resolvedDraftPlacement);
+    updatePlacementIgStatus('');
     setVal('camp-budget', draft.dailyBudget || '500');
     setVal('camp-age-min', draft.targeting?.age_min || 18);
     setVal('camp-age-max', draft.targeting?.age_max || 65);
@@ -3433,6 +4044,7 @@ function editCampaignDraft(id) {
 
     fetchUserGeoLocation();
     populateWhatsAppNumbers();
+    populateCampaignAiProfiles(draft.aiProfileId || '', draft.leadType || 'AUTO');
     validateWelcomeMessage();
     validateCampaignCreativeFields();
     validateBudgetField();
@@ -4154,14 +4766,27 @@ async function saveCampaignDraft() {
     const interests = document.getElementById('camp-interests').value;
 
     const selectedAdAccount = connectedAdAccounts[0]?.id || 'act_primary';
-    const selectedPage = connectedPages[0]?.id || 'page_primary';
-    const instagramActorId = connectedPages[0]?.instagram_business_account?.id || null;
+    const primaryPage = connectedPages[0] || {};
+    const selectedPage = primaryPage.id || 'page_primary';
+    const instagramActorId = primaryPage.resolved_instagram_actor_id
+        || primaryPage.instagram_business_account?.id
+        || primaryPage.connected_instagram_account?.id
+        || primaryPage.page_backed_instagram_account?.id
+        || null;
 
     const targeting = {
         age_min: ageMin,
         age_max: ageMax,
-        publisher_platforms: placements === 'INSTAGRAM_ONLY' ? ['instagram'] : (placements === 'FACEBOOK_ONLY' ? ['facebook'] : ['facebook', 'instagram'])
+        targeting_automation: { advantage_audience: 1 }
     };
+    if (placements === 'INSTAGRAM_ONLY') {
+        targeting.publisher_platforms = ['instagram'];
+    } else if (placements === 'FACEBOOK_ONLY') {
+        targeting.publisher_platforms = ['facebook'];
+    } else if (placements === 'BOTH') {
+        targeting.publisher_platforms = ['facebook', 'instagram'];
+    }
+    // When placements === 'ADVANTAGE_PLUS', omit publisher_platforms so Meta enables full Advantage+ Placements
 
     if (selectedLocations.length > 0) {
         const geo = {};
@@ -4246,9 +4871,14 @@ async function saveCampaignDraft() {
     const welcomeMessage = rawWelcomeMessage.trim();
     const prefilledMessage = (document.getElementById('camp-prefilled-message')?.value || '').trim();
 
-    if (destinationType === 'WHATSAPP' && (!validateWelcomeMessage() || welcomeMessage.length > 300)) {
-        alert('Welcome Message cannot exceed 300 characters (Meta API limit). Please shorten it before saving.');
-        document.getElementById('camp-welcome-message')?.focus();
+    if (destinationType === 'WHATSAPP' && (!validateWelcomeMessage() || welcomeMessage.length > 300 || prefilledMessage.length > 80)) {
+        if (prefilledMessage.length > 80) {
+            alert(`Pre-filled message cannot exceed 80 characters (Meta limit). Currently ${prefilledMessage.length} / 80.`);
+            document.getElementById('camp-prefilled-message')?.focus();
+        } else {
+            alert('Welcome Message cannot exceed 300 characters (Meta API limit). Please shorten it before saving.');
+            document.getElementById('camp-welcome-message')?.focus();
+        }
         return;
     }
 
@@ -4271,6 +4901,8 @@ async function saveCampaignDraft() {
         videoUrl,
         videoId: isVideoDraft ? (uploadedAdVideoId || '') : '',
         advantageMusic: Boolean(document.getElementById('camp-advantage-music')?.checked),
+        aiProfileId: document.getElementById('camp-ai-profile')?.value || '',
+        leadType: document.getElementById('camp-lead-type')?.value || 'AUTO',
         objective: objCfg.metaObjective,
         callToActionType: objCfg.ctaType,
         destinationType,
@@ -5332,7 +5964,104 @@ async function deleteAiProfile(profileId) {
 window.toggleAiTrainingPanel = toggleAiTrainingPanel;
 window.showAiTrainingPanel = showAiTrainingPanel;
 window.hideAiTrainingPanel = hideAiTrainingPanel;
+let aiTrainChatMode = 'test';
+let aiTrainChatHistory = [];
+
+function setAiTrainChatMode(mode) {
+    aiTrainChatMode = mode === 'teach' ? 'teach' : 'test';
+    const testBtn = document.getElementById('ai-chat-mode-test');
+    const teachBtn = document.getElementById('ai-chat-mode-teach');
+    const input = document.getElementById('ai-train-chat-input');
+    if (testBtn) {
+        testBtn.style.background = aiTrainChatMode === 'test' ? '#eff6ff' : 'transparent';
+        testBtn.style.color = aiTrainChatMode === 'test' ? '#2563eb' : 'var(--text-secondary)';
+    }
+    if (teachBtn) {
+        teachBtn.style.background = aiTrainChatMode === 'teach' ? '#f5f3ff' : 'transparent';
+        teachBtn.style.color = aiTrainChatMode === 'teach' ? '#7c3aed' : 'var(--text-secondary)';
+    }
+    if (input) {
+        input.placeholder = aiTrainChatMode === 'teach'
+            ? 'Tell the AI a new rule (e.g. "Ask distributors for city and GST")...'
+            : 'Type a sample customer message to test the AI reply...';
+    }
+}
+
+function appendAiTrainChatBubble(role, text) {
+    const box = document.getElementById('ai-train-chat-messages');
+    if (!box) return;
+    const bubble = document.createElement('div');
+    const isUser = role === 'user';
+    bubble.style.cssText = isUser
+        ? 'align-self: flex-end; max-width: 85%; background: #2563eb; color: #ffffff; padding: 7px 11px; border-radius: 10px 10px 2px 10px; white-space: pre-wrap; line-height: 1.38;'
+        : (role === 'system'
+            ? 'align-self: center; max-width: 95%; background: rgba(16,185,129,0.12); color: #059669; border: 1px solid rgba(16,185,129,0.3); padding: 6px 10px; border-radius: 8px; font-weight: 600;'
+            : 'align-self: flex-start; max-width: 85%; background: var(--bg-surface); color: var(--text-primary); border: 1px solid var(--border-color); padding: 7px 11px; border-radius: 10px 10px 10px 2px; white-space: pre-wrap; line-height: 1.38;');
+    bubble.innerText = text;
+    box.appendChild(bubble);
+    box.scrollTop = box.scrollHeight;
+}
+
+async function sendAiTrainingChat() {
+    const input = document.getElementById('ai-train-chat-input');
+    const btn = document.getElementById('ai-train-chat-send-btn');
+    if (!input) return;
+    const msg = input.value.trim();
+    if (!msg) return;
+
+    const profileId = document.getElementById('ai-prof-id')?.value || '';
+    const name = document.getElementById('ai-prof-name')?.value || 'AI Profile';
+    const businessName = document.getElementById('ai-prof-business')?.value || name;
+    const instructionsEl = document.getElementById('ai-prof-instructions');
+    const instructions = instructionsEl?.value || '';
+
+    appendAiTrainChatBubble('user', (aiTrainChatMode === 'teach' ? '🎓 Teach: ' : '') + msg);
+    input.value = '';
+    if (btn) {
+        btn.disabled = true;
+        btn.innerText = '...';
+    }
+
+    try {
+        const res = await fetch('/api/admin/ai-profiles/chat-train', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                profileId,
+                name,
+                businessName,
+                instructions,
+                mode: aiTrainChatMode,
+                message: msg,
+                history: aiTrainChatHistory.slice(-8)
+            })
+        });
+        const data = await res.json();
+        if (!data.success) throw new Error(data.error || 'Failed');
+
+        if (aiTrainChatMode === 'teach') {
+            if (instructionsEl && data.updatedInstructions) {
+                instructionsEl.value = data.updatedInstructions;
+            }
+            appendAiTrainChatBubble('system', `✅ Learned & updated prompt: ${data.summary || 'Rule merged.'} (Click 💾 Save File to persist)`);
+        } else {
+            const reply = data.reply || '(empty reply)';
+            aiTrainChatHistory.push({ role: 'user', text: msg }, { role: 'model', text: reply });
+            appendAiTrainChatBubble('ai', reply);
+        }
+    } catch (err) {
+        appendAiTrainChatBubble('system', '⚠️ Error: ' + err.message);
+    } finally {
+        if (btn) {
+            btn.disabled = false;
+            btn.innerText = 'Send';
+        }
+    }
+}
+
 window.editAiProfile = editAiProfile;
+window.setAiTrainChatMode = setAiTrainChatMode;
+window.sendAiTrainingChat = sendAiTrainingChat;
 window.startNewAiProfile = startNewAiProfile;
 window.generateAiTraining = generateAiTraining;
 window.saveAiProfile = saveAiProfile;
@@ -6112,9 +6841,22 @@ async function loadAlertSettings() {
         const data = await res.json();
         if (!data.success) return;
         const c = data.config || {};
-        document.getElementById('alert-email-input').value = c.email || '';
-        document.getElementById('alert-phone-input').value = c.whatsappNumber || '';
-        document.getElementById('alert-enabled-toggle').checked = c.enabled !== false;
+        const devEmailEl = document.getElementById('alert-email-input');
+        const devPhoneEl = document.getElementById('alert-phone-input');
+        const devEnabledEl = document.getElementById('alert-enabled-toggle');
+        const salesEmailEl = document.getElementById('sales-alert-email-input');
+        const salesPhoneEl = document.getElementById('sales-alert-phone-input');
+        const salesEnabledEl = document.getElementById('sales-alert-enabled-toggle');
+        const urgentLeadEl = document.getElementById('urgent-lead-alert-toggle');
+
+        if (devEmailEl) devEmailEl.value = c.email || '';
+        if (devPhoneEl) devPhoneEl.value = c.whatsappNumber || '';
+        if (devEnabledEl) devEnabledEl.checked = c.enabled !== false;
+        if (salesEmailEl) salesEmailEl.value = c.salesEmail || '';
+        if (salesPhoneEl) salesPhoneEl.value = c.salesWhatsappNumber || '';
+        if (salesEnabledEl) salesEnabledEl.checked = c.salesEnabled !== false;
+        if (urgentLeadEl) urgentLeadEl.checked = c.urgentLeadAlertEnabled !== false;
+
         const badge = document.getElementById('alert-smtp-badge');
         if (badge) {
             badge.innerText = c.hasSmtpPass ? '✅ Configured' : '⚠️ Needs App Password';
@@ -6282,19 +7024,25 @@ function renderRecentAlertsLog(alerts) {
     const logEl = document.getElementById('recent-alerts-log');
     if (!logEl) return;
     if (!alerts || alerts.length === 0) {
-        logEl.innerHTML = '<div style="color:var(--text-secondary);">No system errors or alerts recorded yet.</div>';
+        logEl.innerHTML = '<div style="color:var(--text-secondary);">No system errors or sales alerts recorded yet.</div>';
         return;
     }
     logEl.innerHTML = alerts.map(a => {
         const t = a.timestamp ? new Date(a.timestamp).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' }) : '';
+        const isSales = String(a.category || '').toUpperCase() === 'SALES';
+        const titleColor = isSales ? '#059669' : '#ef4444';
+        const catTag = a.subType ? `${a.category || 'ALERT'} · ${a.subType}` : (a.category || 'ALERT');
+        const sysBadge = a.systemName
+            ? `<span style="display:inline-block;font-size:0.66rem;font-weight:700;padding:1px 6px;border-radius:999px;background:rgba(100,116,139,0.14);color:var(--text-secondary);margin-left:5px;vertical-align:middle;">${escapeHtmlSafe(a.systemName)}</span>`
+            : '';
         return `
-            <div style="padding:8px 10px;border-radius:8px;border:1px solid var(--border-color);background:var(--bg-primary);">
-                <div style="display:flex;justify-content:space-between;gap:8px;font-weight:700;">
-                    <span style="color:#ef4444;">[${a.category || 'ALERT'}] ${a.title || ''}</span>
-                    <span style="color:var(--text-secondary);font-weight:400;white-space:nowrap;">${t}</span>
+            <div style="padding:8px 10px;border-radius:8px;border:1px solid ${isSales ? 'rgba(16,185,129,0.35)' : 'var(--border-color)'};background:var(--bg-primary);">
+                <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;font-weight:700;">
+                    <span style="color:${titleColor};">[${escapeHtmlSafe(catTag)}] ${escapeHtmlSafe(a.title || '')}${sysBadge}</span>
+                    <span style="color:var(--text-secondary);font-weight:400;white-space:nowrap;">${escapeHtmlSafe(t)}</span>
                 </div>
-                <div style="color:var(--text-primary);margin-top:2px;">${a.message || ''}</div>
-                <div style="color:var(--text-secondary);margin-top:3px;font-size:0.7rem;">📧 ${a.emailStatus || '-'} &nbsp;|&nbsp; 💬 ${a.whatsappStatus || '-'}</div>
+                <div style="color:var(--text-primary);margin-top:2px;">${escapeHtmlSafe(a.message || '')}</div>
+                <div style="color:var(--text-secondary);margin-top:3px;font-size:0.7rem;">📧 ${escapeHtmlSafe(a.emailStatus || '-')} &nbsp;|&nbsp; 💬 ${escapeHtmlSafe(a.whatsappStatus || '-')}</div>
             </div>
         `;
     }).join('');
@@ -6302,20 +7050,36 @@ function renderRecentAlertsLog(alerts) {
 
 async function saveAlertSettings(silent = false) {
     try {
-        const email = document.getElementById('alert-email-input').value.trim();
-        const whatsappNumber = document.getElementById('alert-phone-input').value.trim();
-        const smtpPass = document.getElementById('alert-smtp-pass-input').value.trim();
-        const enabled = document.getElementById('alert-enabled-toggle').checked;
+        const email = (document.getElementById('alert-email-input')?.value || '').trim();
+        const whatsappNumber = (document.getElementById('alert-phone-input')?.value || '').trim();
+        const smtpPass = (document.getElementById('alert-smtp-pass-input')?.value || '').trim();
+        const enabled = document.getElementById('alert-enabled-toggle')?.checked !== false;
+        const salesEmail = (document.getElementById('sales-alert-email-input')?.value || '').trim();
+        const salesWhatsappNumber = (document.getElementById('sales-alert-phone-input')?.value || '').trim();
+        const salesEnabled = document.getElementById('sales-alert-enabled-toggle')?.checked !== false;
+        const urgentLeadAlertEnabled = document.getElementById('urgent-lead-alert-toggle')?.checked !== false;
+
         const res = await fetch('/api/admin/alerts/config', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ email, whatsappNumber, smtpUser: email, smtpPass, enabled })
+            body: JSON.stringify({
+                email,
+                whatsappNumber,
+                salesEmail,
+                salesWhatsappNumber,
+                smtpUser: email,
+                smtpPass,
+                enabled,
+                salesEnabled,
+                urgentLeadAlertEnabled
+            })
         });
         const data = await res.json();
         if (!data.success) throw new Error(data.error || 'Save failed');
-        document.getElementById('alert-smtp-pass-input').value = '';
+        const passEl = document.getElementById('alert-smtp-pass-input');
+        if (passEl) passEl.value = '';
         await loadAlertSettings();
-        if (!silent) alert('Alert settings saved!');
+        if (!silent) alert('All alert settings saved!');
         return true;
     } catch (err) {
         if (!silent) alert('Failed to save alert settings: ' + err.message);
@@ -6323,27 +7087,38 @@ async function saveAlertSettings(silent = false) {
     }
 }
 
-async function sendTestSystemAlert() {
-    const btn = document.getElementById('alert-test-btn');
+async function sendTestSystemAlert(targetType = 'system') {
+    const isSales = targetType === 'sales';
+    const btn = document.getElementById(isSales ? 'sales-alert-test-btn' : 'alert-test-btn');
+    const originalLabel = btn ? btn.innerText : (isSales ? '🧪 Send Test Client Sales Alert' : '🧪 Send Test System Error Alert');
     if (btn) { btn.disabled = true; btn.innerText = 'Sending...'; }
     try {
-        // Auto-save any newly entered email/phone/App Password before sending test
+        // Auto-save any newly entered contacts/App Password before sending test
         await saveAlertSettings(true);
-        const res = await fetch('/api/admin/alerts/test', { method: 'POST' });
+        const res = await fetch('/api/admin/alerts/test', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ type: isSales ? 'sales' : 'system' })
+        });
         const data = await res.json();
         if (!data.success) throw new Error(data.error || 'Test failed');
         renderRecentAlertsLog(data.recent || []);
         const r = data.result || {};
+        const headerLabel = isSales ? 'Client Sales / Payment Alert Test' : 'Developer System Error Alert Test';
         alert(
-            `Test Alert Result:\n\n` +
+            `${headerLabel}:\n\n` +
             `📧 Email: ${r.email?.sent ? 'Sent!' : 'Not sent (' + (r.email?.reason || 'error') + ')'}\n` +
             `💬 WhatsApp: ${r.whatsapp?.sent ? 'Sent!' : 'Not sent (' + (r.whatsapp?.reason || 'error') + ')'}`
         );
     } catch (err) {
         alert('Test alert error: ' + err.message);
     } finally {
-        if (btn) { btn.disabled = false; btn.innerText = '🧪 Send Test Alert'; }
+        if (btn) { btn.disabled = false; btn.innerText = originalLabel; }
     }
+}
+
+async function sendTestSalesAlert() {
+    return sendTestSystemAlert('sales');
 }
 
 if (document.readyState === 'loading') {
@@ -6379,6 +7154,9 @@ window.setMetaDpBg = setMetaDpBg;
 window.confirmAndUploadMetaDp = confirmAndUploadMetaDp;
 window.saveAlertSettings = saveAlertSettings;
 window.sendTestSystemAlert = sendTestSystemAlert;
+window.sendTestSalesAlert = sendTestSalesAlert;
+window.syncChatAiProfileSelector = syncChatAiProfileSelector;
+window.changeCurrentLeadAiProfile = changeCurrentLeadAiProfile;
 window.onLeadSearchInput = onLeadSearchInput;
 window.clearLeadSearch = clearLeadSearch;
 window.setLeadCallStatus = setLeadCallStatus;
@@ -6467,6 +7245,17 @@ function hideCrmPanel() {
     } else {
         switchMainPanel('empty');
     }
+}
+
+let crmTypeFilter = 'ALL';
+
+function setCrmTypeFilter(t, skipRender = false) {
+    crmTypeFilter = t || 'ALL';
+    ['ALL', 'DISTRIBUTOR', 'CLIENT'].forEach((k) => {
+        const el = document.getElementById(`crm-type-${k}`);
+        if (el) el.classList.toggle('active', k === crmTypeFilter);
+    });
+    if (!skipRender) renderCrmPanel();
 }
 
 function setCrmSourceTab(src, skipRender = false) {
@@ -6632,7 +7421,7 @@ function renderTodaysFollowUps(leads) {
                     <div class="crm-followup-when">${escapeHtmlSafe(whenLabel)}</div>
                 </div>
                 <div class="crm-row-actions">
-                    ${cleanTel ? `<a href="tel:${escapeHtmlSafe(cleanTel)}" class="crm-mini-btn" title="Call Now">📞 Call</a>` : ''}
+                    ${cleanTel ? `<a href="tel:${escapeHtmlSafe(cleanTel)}" onclick="schedulePostCallPrompt('${safeId}')" class="crm-mini-btn" title="Call Now">📞 Call</a>` : ''}
                     <button type="button" class="crm-mini-btn chat-btn" onclick="openChatFromCrm('${safeId}')" title="Open Chat">💬</button>
                     <button type="button" class="crm-mini-btn" onclick="openPostCallModal('${safeId}')" title="Update Call">📝</button>
                     <button type="button" class="crm-mini-btn" onclick="markFollowupDone('${safeId}')" title="Mark Follow-Up Done">✓ Done</button>
@@ -6680,10 +7469,24 @@ function renderCrmPanel() {
     setStat('crm-stat-low', lowCount);
     setStat('crm-stat-notcalled', notCalledCount);
 
+    let distTypeCount = 0;
+    let clientTypeCount = 0;
+    leads.forEach((l) => {
+        const lt = getEffectiveLeadType(l);
+        if (lt === 'DISTRIBUTOR') distTypeCount++;
+        else if (lt === 'CLIENT') clientTypeCount++;
+    });
+    setStat('crm-type-count-ALL', leads.length);
+    setStat('crm-type-count-DISTRIBUTOR', distTypeCount);
+    setStat('crm-type-count-CLIENT', clientTypeCount);
+
     // 2. Filter by Source Tab, Pipeline Stage & Month FIRST (so Priority bar counts are scoped to active Source/Stage/Month)
     let scoped = [...leads];
     if (crmSourceTab !== 'ALL') {
         scoped = scoped.filter((l) => getLeadSourceBucket(l) === crmSourceTab);
+    }
+    if (crmTypeFilter !== 'ALL') {
+        scoped = scoped.filter((l) => getEffectiveLeadType(l) === crmTypeFilter);
     }
     if (crmMonthFilter !== 'ALL') {
         scoped = scoped.filter((l) => getLeadMonthKey(l) === crmMonthFilter);
@@ -6775,9 +7578,15 @@ function renderCrmPanel() {
     }
 
     const rowsHtml = [];
-    const cardsHtml = [];
+    const cardsHtml = [`
+        <div class="crm-list-header">
+            <span>#</span>
+            <span>Added Date</span>
+            <span>Lead Info</span>
+        </div>
+    `];
 
-    filtered.forEach((lead) => {
+    filtered.forEach((lead, index) => {
         const score = getLeadScore(lead);
         const meta = getScoreMeta(score);
         const spam = isLeadSpam(lead);
@@ -6840,6 +7649,7 @@ function renderCrmPanel() {
             ? `<span style="font-size: 0.65rem; background: rgba(37, 99, 235, 0.12); color: #2563eb; padding: 1px 6px; border-radius: 4px; font-weight: 700;">${escapeHtmlSafe(srcText)}</span>`
             : '';
         const dealWonPill = dealWon ? `<span class="deal-won-pill">🏆 Deal Won</span>` : '';
+        const typePill = getLeadCategoryBadgeHtml(lead);
         const unreadDot = Number(lead.unread_count || 0) > 0
             ? `<span style="background: #25d366; color: #fff; font-size: 0.66rem; font-weight: 700; padding: 1px 6px; border-radius: 999px;">${lead.unread_count} new</span>`
             : '';
@@ -6879,6 +7689,7 @@ function renderCrmPanel() {
                                 <span style="cursor: pointer;" onclick="openChatFromCrm('${safeId}')">${safeName}</span>
                                 ${unreadDot}
                                 ${dealWonPill}
+                                ${typePill}
                                 ${sourcePill}
                             </div>
                             <div style="font-size: 0.78rem; color: var(--text-secondary); font-family: monospace;">${escapeHtmlSafe(displayPhone)}</div>
@@ -6898,38 +7709,49 @@ function renderCrmPanel() {
                     <div class="crm-row-actions">
                         <button type="button" class="crm-mini-btn chat-btn" onclick="openChatFromCrm('${safeId}')" title="Open WhatsApp Chat">💬</button>
                         <button type="button" class="crm-mini-btn" onclick="openPostCallModal('${safeId}')" title="Post-Call Update / Follow-Up">📝</button>
-                        ${cleanTel ? `<a href="tel:${escapeHtmlSafe(cleanTel)}" class="crm-mini-btn" title="Call Customer">📞</a>` : ''}
+                        ${cleanTel ? `<a href="tel:${escapeHtmlSafe(cleanTel)}" onclick="schedulePostCallPrompt('${safeId}')" class="crm-mini-btn" title="Call Customer">📞</a>` : ''}
                         <button type="button" class="crm-mini-btn" onclick="openCrmEditModal('${safeId}')" title="Edit Lead">✏️</button>
                     </div>
                 </td>
             </tr>
         `);
 
+        const addedDateObj = new Date(lead.created_at || lead.updated_at || Date.now());
+        const addedDateStr = isNaN(addedDateObj.getTime())
+            ? '—'
+            : addedDateObj.toLocaleDateString('en-US', { month: 'short', day: '2-digit', year: 'numeric' });
+        const listPrioClass = spam ? 'prio-spam' : (meta.isHigh ? 'prio-high' : (meta.label === 'MEDIUM' ? 'prio-medium' : 'prio-low'));
+        const listPrioText = spam ? 'SPAM' : meta.label;
+        const safePhoneAttr = escapeHtmlSafe(displayPhone).replace(/'/g, "\\'");
+
         cardsHtml.push(`
-            <div class="crm-mobile-card ${rowClass}">
-                <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 10px;">
-                    <div style="display: flex; align-items: center; gap: 9px; min-width: 0;">
-                        <div class="wa-avatar" style="width: 38px; height: 38px; font-size: 0.85rem; background: ${avatar.color}; flex-shrink: 0;">${avatar.initials}</div>
-                        <div style="min-width: 0;">
-                            <div style="font-weight: 700; font-size: 0.92rem; color: var(--text-primary); display: flex; align-items: center; gap: 5px; flex-wrap: wrap;">
-                                <span>${safeName}</span> ${unreadDot} ${dealWonPill} ${sourcePill}
-                            </div>
-                            <div style="font-size: 0.8rem; color: var(--text-secondary); font-family: monospace;">${escapeHtmlSafe(displayPhone)}</div>
-                        </div>
-                    </div>
-                    <div style="display: flex; flex-direction: column; align-items: flex-end; gap: 4px; flex-shrink: 0;">
-                        ${priorityBadgeHtml}
-                        <span style="font-size: 0.7rem; color: var(--text-secondary); white-space: nowrap;">${escapeHtmlSafe(timeStr)}</span>
-                    </div>
+            <div class="crm-list-row ${rowClass}" onclick="openPostCallModal('${safeId}')">
+                <div class="crm-list-col-num">
+                    <span class="crm-list-index">${index + 1}</span>
+                    <span class="crm-list-prio-tag ${listPrioClass}">${listPrioText}</span>
                 </div>
-                <div>${tagsHtml}${lastMsgHtml}${notesHtml}</div>
-                <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; padding-top: 6px; border-top: 1px solid var(--border-color); flex-wrap: wrap;">
-                    ${callSelectHtml}
-                    <div class="crm-row-actions">
-                        <button type="button" class="crm-mini-btn chat-btn" onclick="openChatFromCrm('${safeId}')">💬 Chat</button>
-                        <button type="button" class="crm-mini-btn" onclick="openPostCallModal('${safeId}')" title="Post-Call Update">📝</button>
-                        ${cleanTel ? `<a href="tel:${escapeHtmlSafe(cleanTel)}" class="crm-mini-btn">📞</a>` : ''}
-                        <button type="button" class="crm-mini-btn" onclick="openCrmEditModal('${safeId}')">✏️</button>
+                <div class="crm-list-col-date">${escapeHtmlSafe(addedDateStr)}</div>
+                <div class="crm-list-col-info">
+                    <div class="crm-list-name-row">
+                        <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.9" stroke="currentColor" style="width: 13px; height: 13px; color: var(--text-secondary); flex-shrink: 0;"><path stroke-linecap="round" stroke-linejoin="round" d="M15.75 6a3.75 3.75 0 11-7.5 0 3.75 3.75 0 017.5 0zM4.501 20.118a7.5 7.5 0 0114.998 0A17.933 17.933 0 0112 21.75c-2.676 0-5.216-.584-7.499-1.632z" /></svg>
+                        <span class="crm-list-name">${safeName}</span>
+                        ${unreadDot}
+                        ${typePill}
+                        ${dealWonPill}
+                    </div>
+                    <div class="crm-list-phone-row">
+                        <span class="crm-list-phone">
+                            <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.9" stroke="currentColor" style="width: 12px; height: 12px; flex-shrink: 0;"><path stroke-linecap="round" stroke-linejoin="round" d="M2.25 6.75c0 8.284 6.716 15 15 15h2.25a2.25 2.25 0 002.25-2.25v-1.372c0-.516-.351-.966-.852-1.091l-4.423-1.106c-.44-.11-.902.055-1.173.417l-.97 1.293c-.282.376-.769.542-1.21.38a12.035 12.035 0 01-7.143-7.143c-.162-.441.004-.928.38-1.21l1.293-.97c.363-.271.527-.734.417-1.173L6.963 3.102a1.125 1.125 0 00-1.091-.852H4.5A2.25 2.25 0 002.25 4.5v2.25z" /></svg>
+                            ${escapeHtmlSafe(displayPhone)}
+                        </span>
+                        <span class="crm-list-inline-actions" onclick="event.stopPropagation()">
+                            <button type="button" class="crm-list-icon-btn" onclick="copyLeadPhoneQuick('${safePhoneAttr}', event, this)" title="Copy number">
+                                <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.9" stroke="currentColor" style="width: 14px; height: 14px;"><path stroke-linecap="round" stroke-linejoin="round" d="M15.75 17.25v3.375c0 .621-.504 1.125-1.125 1.125h-9.75a1.125 1.125 0 01-1.125-1.125V7.875c0-.621.504-1.125 1.125-1.125H6.75a9.06 9.06 0 011.5.124m7.5 10.376h3.375c.621 0 1.125-.504 1.125-1.125V11.25c0-4.46-3.243-8.161-7.5-8.876a9.06 9.06 0 00-1.5-.124H9.375c-.621 0-1.125.504-1.125 1.125v3.5m7.5 10.375H9.375a1.125 1.125 0 01-1.125-1.125v-9.25m12 6.625v-1.875a3.375 3.375 0 00-3.375-3.375h-1.5a1.125 1.125 0 01-1.125-1.125v-1.5a3.375 3.375 0 00-3.375-3.375H9.75" /></svg>
+                            </button>
+                            <button type="button" class="crm-list-icon-btn wa-btn" onclick="openChatFromCrm('${safeId}')" title="Open WhatsApp Chat">
+                                <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.9" stroke="currentColor" style="width: 14px; height: 14px;"><path stroke-linecap="round" stroke-linejoin="round" d="M8.625 9.75a.375.375 0 11-.75 0 .375.375 0 01.75 0zm0 0H8.25m4.125 0a.375.375 0 11-.75 0 .375.375 0 01.75 0zm0 0H12m4.125 0a.375.375 0 11-.75 0 .375.375 0 01.75 0zm0 0h-.375m-13.5 3.01c0 1.6 1.123 2.994 2.707 3.227 1.087.16 2.185.283 3.293.369V21l4.184-4.183a1.14 1.14 0 01.778-.332 48.294 48.294 0 005.83-.498c1.585-.233 2.708-1.626 2.708-3.228V6.741c0-1.602-1.123-2.995-2.707-3.228A48.394 48.394 0 0012 3c-2.392 0-4.744.175-7.043.513C3.373 3.746 2.25 5.14 2.25 6.741v6.018z" /></svg>
+                            </button>
+                        </span>
                     </div>
                 </div>
             </div>
@@ -7004,6 +7826,8 @@ function openCrmAddModal() {
     document.getElementById('crm-edit-budget').value = '';
     document.getElementById('crm-edit-timeline').value = '';
     document.getElementById('crm-edit-source').value = 'MANUAL';
+    const leadTypeAddEl = document.getElementById('crm-edit-lead-type');
+    if (leadTypeAddEl) leadTypeAddEl.value = '';
     document.getElementById('crm-edit-call-status').value = 'NOT_CALLED';
     const stageAddEl = document.getElementById('crm-edit-stage');
     if (stageAddEl) stageAddEl.value = 'NEW';
@@ -7049,6 +7873,11 @@ function openCrmEditModal(leadId) {
         const srcVal = String(lead.source || 'MANUAL').toUpperCase();
         const mapped = srcVal === 'ORGANIC_WHATSAPP' ? 'WHATSAPP' : (srcVal.includes('META') ? 'META_AD' : srcVal);
         srcSel.value = Array.from(srcSel.options).some((o) => o.value === mapped) ? mapped : 'MANUAL';
+    }
+    const ltEditEl = document.getElementById('crm-edit-lead-type');
+    if (ltEditEl) {
+        const effLt = getEffectiveLeadType(lead);
+        ltEditEl.value = ['DISTRIBUTOR', 'CLIENT'].includes(effLt) ? effLt : '';
     }
     const callSel = document.getElementById('crm-edit-call-status');
     if (callSel) {
@@ -7134,6 +7963,7 @@ async function saveCrmLeadEdit() {
             budget: document.getElementById('crm-edit-budget').value.trim(),
             timeline: document.getElementById('crm-edit-timeline').value.trim(),
             source: document.getElementById('crm-edit-source').value,
+            lead_type: document.getElementById('crm-edit-lead-type')?.value || '',
             call_status: document.getElementById('crm-edit-call-status').value,
             crm_stage: document.getElementById('crm-edit-stage')?.value || 'NEW',
             followup_at: fuRaw || null,
@@ -7174,22 +8004,232 @@ async function saveCrmLeadEdit() {
     }
 }
 
-// Post-Call Update Modal & Mark Follow-Up Done
-function openPostCallModal(leadId) {
+// Post-Call CRM Wrap-Up Sheet, Automatic Trigger After Call & Quick Presets
+let pendingPostCallLeadId = null;
+let pendingPostCallFallbackTimer = null;
+
+function schedulePostCallPrompt(leadId) {
+    if (!leadId) return;
+    pendingPostCallLeadId = String(leadId);
+    try {
+        sessionStorage.setItem('pending_post_call_lead', JSON.stringify({ leadId: pendingPostCallLeadId, ts: Date.now() }));
+    } catch (_) {}
+
+    if (pendingPostCallFallbackTimer) {
+        clearTimeout(pendingPostCallFallbackTimer);
+        pendingPostCallFallbackTimer = null;
+    }
+
+    // Desktop browsers often keep tab visible after launching tel: handler; open cleanly after a brief beat
+    pendingPostCallFallbackTimer = setTimeout(() => {
+        if (pendingPostCallLeadId && document.visibilityState === 'visible') {
+            consumePendingPostCallPrompt();
+        }
+    }, 1400);
+}
+
+function consumePendingPostCallPrompt() {
+    let targetId = pendingPostCallLeadId;
+    if (!targetId) {
+        try {
+            const saved = JSON.parse(sessionStorage.getItem('pending_post_call_lead') || 'null');
+            if (saved && saved.leadId && (Date.now() - Number(saved.ts || 0) < 20 * 60 * 1000)) {
+                targetId = String(saved.leadId);
+            }
+        } catch (_) {}
+    }
+    if (!targetId) return;
+
+    const leadExists = Array.isArray(allLeadsCache) && allLeadsCache.some((l) => l.id === targetId);
+    if (!leadExists) return;
+
+    pendingPostCallLeadId = null;
+    if (pendingPostCallFallbackTimer) {
+        clearTimeout(pendingPostCallFallbackTimer);
+        pendingPostCallFallbackTimer = null;
+    }
+    try { sessionStorage.removeItem('pending_post_call_lead'); } catch (_) {}
+
+    openPostCallModal(targetId, { fromCall: true });
+}
+
+document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') {
+        setTimeout(consumePendingPostCallPrompt, 260);
+    }
+});
+
+window.addEventListener('focus', () => {
+    setTimeout(consumePendingPostCallPrompt, 260);
+});
+
+function selectPostCallOutcome(val) {
+    const clean = ['CALLED', 'NOT_TAKEN', 'NOT_CALLED'].includes(val) ? val : 'CALLED';
+    const hiddenEl = document.getElementById('pc-call-status');
+    if (hiddenEl) hiddenEl.value = clean;
+    document.querySelectorAll('#post-call-modal .pc-outcome-btn').forEach((btn) => {
+        btn.classList.toggle('active', btn.dataset.outcome === clean);
+    });
+    const curStage = document.getElementById('pc-stage')?.value || 'CONTACTED';
+    if (clean === 'NOT_TAKEN' && (curStage === 'NEW' || curStage === 'CONTACTED')) {
+        selectPostCallStage('FOLLOW_UP');
+    } else if (clean === 'CALLED' && curStage === 'NEW') {
+        selectPostCallStage('CONTACTED');
+    }
+}
+
+function selectPostCallStage(val) {
+    const clean = ['CONTACTED', 'FOLLOW_UP', 'NEGOTIATION', 'CONVERTED', 'LOST', 'NEW'].includes(val) ? val : 'CONTACTED';
+    const hiddenEl = document.getElementById('pc-stage');
+    if (hiddenEl) hiddenEl.value = clean;
+    document.querySelectorAll('#post-call-modal .pc-stage-btn').forEach((btn) => {
+        btn.classList.toggle('active', btn.dataset.stage === clean);
+    });
+}
+
+function applyPostCallPreset(presetKey, btnEl) {
+    const now = new Date();
+    const target = new Date(now.getTime());
+    if (presetKey === '2h') {
+        target.setHours(target.getHours() + 2);
+        target.setMinutes(Math.ceil(target.getMinutes() / 15) * 15, 0, 0);
+    } else if (presetKey === 'tomorrow') {
+        target.setDate(target.getDate() + 1);
+        target.setHours(10, 0, 0, 0);
+    } else if (presetKey === '3d') {
+        target.setDate(target.getDate() + 3);
+        target.setHours(10, 0, 0, 0);
+    } else if (presetKey === '7d') {
+        target.setDate(target.getDate() + 7);
+        target.setHours(10, 0, 0, 0);
+    }
+    const fuEl = document.getElementById('pc-followup-datetime');
+    if (fuEl) fuEl.value = toDatetimeLocalValue(target.toISOString());
+    document.querySelectorAll('#post-call-modal .pc-preset-chip').forEach((c) => {
+        c.classList.toggle('active', c === btnEl);
+    });
+    const curStage = document.getElementById('pc-stage')?.value || '';
+    if (curStage === 'NEW' || curStage === 'CONTACTED') {
+        selectPostCallStage('FOLLOW_UP');
+    }
+}
+
+function clearPostCallFollowup() {
+    const fuEl = document.getElementById('pc-followup-datetime');
+    if (fuEl) fuEl.value = '';
+    document.querySelectorAll('#post-call-modal .pc-preset-chip').forEach((c) => c.classList.remove('active'));
+}
+
+function copyLeadPhoneQuick(phoneText, event, btnEl) {
+    if (event) event.stopPropagation();
+    const clean = String(phoneText || '').trim();
+    if (!clean) return;
+    const flashCopied = () => {
+        if (!btnEl) return;
+        const prevHtml = btnEl.innerHTML;
+        btnEl.innerHTML = `<svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2.4" stroke="#00a884" style="width: 14px; height: 14px;"><path stroke-linecap="round" stroke-linejoin="round" d="M4.5 12.75l6 6 9-13.5" /></svg>`;
+        setTimeout(() => { btnEl.innerHTML = prevHtml; }, 1400);
+    };
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(clean).then(flashCopied).catch(() => {});
+    }
+}
+
+function triggerCallFromPostCall() {
+    const id = document.getElementById('pc-lead-id')?.value?.trim();
+    if (id) schedulePostCallPrompt(id);
+}
+
+function openChatFromPostCall() {
+    const id = document.getElementById('pc-lead-id')?.value?.trim();
+    closePostCallModal();
+    if (id) openChatFromCrm(id);
+}
+
+function copyPhoneFromPostCall(btnEl) {
+    const phone = document.getElementById('pc-lead-subtitle')?.innerText?.trim() || '';
+    if (!phone) return;
+    const labelSpan = btnEl ? btnEl.querySelector('span') : null;
+    const markCopied = () => {
+        if (labelSpan) {
+            labelSpan.innerText = 'Copied';
+            setTimeout(() => { labelSpan.innerText = 'Copy'; }, 1400);
+        }
+    };
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(phone).then(markCopied).catch(() => {});
+    }
+}
+
+function openFullProfileFromPostCall() {
+    const id = document.getElementById('pc-lead-id')?.value?.trim();
+    closePostCallModal();
+    if (id) openCrmEditModal(id);
+}
+
+function openPostCallModal(leadId, opts = {}) {
     const lead = allLeadsCache.find((l) => l.id === leadId);
     if (!lead) return;
     document.getElementById('pc-lead-id').value = lead.id;
-    const subEl = document.getElementById('pc-lead-subtitle');
-    if (subEl) subEl.innerText = `${lead.customer_name || 'Lead'} • ${formatDisplayPhone(lead.phone_number)}`;
-    const csEl = document.getElementById('pc-call-status');
-    if (csEl) csEl.value = lead.call_status === 'NOT_TAKEN' ? 'NOT_TAKEN' : 'CALLED';
-    const stEl = document.getElementById('pc-stage');
-    if (stEl) {
-        const cur = getLeadCrmStage(lead);
-        stEl.value = ['CONTACTED', 'FOLLOW_UP', 'NEGOTIATION', 'CONVERTED', 'LOST', 'NEW'].includes(cur) ? cur : 'CONTACTED';
+
+    const avatar = getWhatsAppAvatar(lead.customer_name, lead.phone_number);
+    const avEl = document.getElementById('pc-avatar');
+    if (avEl) {
+        avEl.innerText = avatar.initials;
+        avEl.style.background = avatar.color;
     }
+    const nameEl = document.getElementById('pc-lead-name');
+    if (nameEl) nameEl.innerText = lead.customer_name || formatDisplayPhone(lead.phone_number) || 'Lead';
+    const displayPhone = formatDisplayPhone(lead.phone_number);
+    const subEl = document.getElementById('pc-lead-subtitle');
+    if (subEl) subEl.innerText = displayPhone;
+    const pillEl = document.getElementById('pc-call-pill');
+    if (pillEl) pillEl.style.display = opts.fromCall ? 'inline-flex' : 'none';
+
+    const cleanTel = String(lead.phone_number || '').replace(/[^\d+]/g, '');
+    const callLink = document.getElementById('pc-action-call');
+    if (callLink) {
+        callLink.href = cleanTel ? `tel:${cleanTel}` : '#';
+        callLink.style.opacity = cleanTel ? '1' : '0.5';
+    }
+
+    // Build Lead Details Summary Card (business, service, budget, location, type, last message)
+    const detailsBox = document.getElementById('pc-lead-details');
+    if (detailsBox) {
+        const chips = [];
+        const catBadge = getLeadCategoryBadgeHtml(lead);
+        if (catBadge) chips.push(catBadge);
+        chips.push(formatPriorityBadgeOnly(lead));
+        if (lead.business_type) chips.push(`<span class="pc-detail-chip">🏢 ${escapeHtmlSafe(lead.business_type)}</span>`);
+        if (lead.service_required) chips.push(`<span class="pc-detail-chip">🛠️ ${escapeHtmlSafe(lead.service_required)}</span>`);
+        if (lead.budget) chips.push(`<span class="pc-detail-chip">💰 ${escapeHtmlSafe(lead.budget)}</span>`);
+        if (lead.location) chips.push(`<span class="pc-detail-chip">📍 ${escapeHtmlSafe(lead.location)}</span>`);
+        const msgSnippet = lead.last_message
+            ? `<div class="pc-detail-msg">${escapeHtmlSafe(lead.last_message)}</div>`
+            : '';
+        if (chips.length > 0 || msgSnippet) {
+            detailsBox.innerHTML = `<div class="pc-details-tags">${chips.join('')}</div>${msgSnippet}`;
+            detailsBox.style.display = 'flex';
+        } else {
+            detailsBox.style.display = 'none';
+        }
+    }
+
+    const initialOutcome = opts.fromCall
+        ? 'CALLED'
+        : (lead.call_status === 'NOT_TAKEN' ? 'NOT_TAKEN' : (lead.call_status === 'NOT_CALLED' ? 'NOT_CALLED' : 'CALLED'));
+    selectPostCallOutcome(initialOutcome);
+
+    const cur = getLeadCrmStage(lead);
+    const initialStage = ['CONTACTED', 'FOLLOW_UP', 'NEGOTIATION', 'CONVERTED', 'LOST', 'NEW'].includes(cur)
+        ? (opts.fromCall && cur === 'NEW' ? 'CONTACTED' : cur)
+        : 'CONTACTED';
+    selectPostCallStage(initialStage);
+
     const fuEl = document.getElementById('pc-followup-datetime');
     if (fuEl) fuEl.value = toDatetimeLocalValue(lead.followup_at);
+    document.querySelectorAll('#post-call-modal .pc-preset-chip').forEach((c) => c.classList.remove('active'));
+
     const notesEl = document.getElementById('pc-notes');
     if (notesEl) notesEl.value = lead.crm_notes || '';
     document.getElementById('post-call-modal').style.display = 'flex';
@@ -7239,7 +8279,7 @@ async function savePostCallUpdate() {
     } catch (err) {
         alert('Failed to save post-call update: ' + err.message);
     } finally {
-        if (btn) { btn.disabled = false; btn.innerText = '💾 Save'; }
+        if (btn) { btn.disabled = false; btn.innerText = 'Update Status'; }
     }
 }
 
@@ -7268,9 +8308,20 @@ window.removeAiProfileSamplePhoto = removeAiProfileSamplePhoto;
 window.enforceMinBudget = enforceMinBudget;
 window.openCrmAddModal = openCrmAddModal;
 window.setCrmSourceTab = setCrmSourceTab;
+window.setCrmTypeFilter = setCrmTypeFilter;
 window.setCrmStageFilter = setCrmStageFilter;
 window.setCrmPriorityFilter = setCrmPriorityFilter;
 window.onCrmMonthChange = onCrmMonthChange;
+window.copyLeadPhoneQuick = copyLeadPhoneQuick;
+window.triggerCallFromPostCall = triggerCallFromPostCall;
+window.openChatFromPostCall = openChatFromPostCall;
+window.copyPhoneFromPostCall = copyPhoneFromPostCall;
+window.openFullProfileFromPostCall = openFullProfileFromPostCall;
+window.schedulePostCallPrompt = schedulePostCallPrompt;
+window.selectPostCallOutcome = selectPostCallOutcome;
+window.selectPostCallStage = selectPostCallStage;
+window.applyPostCallPreset = applyPostCallPreset;
+window.clearPostCallFollowup = clearPostCallFollowup;
 window.openPostCallModal = openPostCallModal;
 window.closePostCallModal = closePostCallModal;
 window.savePostCallUpdate = savePostCallUpdate;
@@ -7283,6 +8334,7 @@ window.openWhatsAppDestPreviewModal = openWhatsAppDestPreviewModal;
 window.closeWhatsAppDestPreviewModal = closeWhatsAppDestPreviewModal;
 window.toggleGeoRegionPriority = toggleGeoRegionPriority;
 window.pinCurrentLocation = pinCurrentLocation;
+window.updatePlacementIgStatus = updatePlacementIgStatus;
 window.isLeadDealWon = isLeadDealWon;
 window.formatDetailHeaderBadges = formatDetailHeaderBadges;
 

@@ -6,6 +6,8 @@ const { db, onFirebaseReinit } = require('./firebase');
 const ALERT_ENV_KEYS = [
   'ALERT_EMAIL',
   'ALERT_WHATSAPP_NUMBER',
+  'SALES_ALERT_EMAIL',
+  'SALES_ALERT_WHATSAPP_NUMBER',
   'ALERT_SMTP_USER',
   'GMAIL_USER',
   'ALERT_SMTP_PASS',
@@ -16,14 +18,34 @@ const ALERT_ENV_KEYS = [
   'WHATSAPP_TOKEN',
   'WHATSAPP_PHONE_NUMBER_ID',
   'WHATSAPP_PHONE_ID',
-  'META_GRAPH_API_VERSION'
+  'META_GRAPH_API_VERSION',
+  'COMPANY_NAME',
+  'BASE_URL',
+  'RENDER_EXTERNAL_URL'
 ];
 
-const COOLDOWN_MS = 5 * 60 * 1000; // 5-minute cooldown per unique error key to prevent spam
+const COOLDOWN_MS = 5 * 60 * 1000; // 5-minute cooldown per unique alert key to prevent spam
 
 const recentAlertTimestamps = new Map();
-let isSendingAlert = false;
+let isSendingSystemAlert = false;
+let isSendingSalesAlert = false;
 let firestoreLoaded = false;
+
+function getSystemIdentity() {
+  const companyName = (envManager.getEnv('COMPANY_NAME', '') || '').trim();
+  const baseUrl = (envManager.getEnv('RENDER_EXTERNAL_URL') || envManager.getEnv('BASE_URL') || '').trim().replace(/\/+$/, '');
+  const projectId = (envManager.getEnv('FIREBASE_PROJECT_ID', '') || '').trim();
+  const systemName = companyName || projectId || 'WhatsApp CRM';
+  const lines = [`System: ${systemName}`];
+  if (baseUrl) lines.push(`URL: ${baseUrl}`);
+  if (projectId && projectId !== systemName) lines.push(`Firebase: ${projectId}`);
+  return {
+    systemName,
+    baseUrl,
+    projectId,
+    textBlock: lines.join('\n')
+  };
+}
 
 function normalizePhone(num) {
   const digits = String(num || '').replace(/\D/g, '');
@@ -51,14 +73,20 @@ function maskPhone(phone) {
 function buildEnvDefaults() {
   const email = envManager.getEnv('ALERT_EMAIL', '');
   const phone = envManager.getEnv('ALERT_WHATSAPP_NUMBER', '');
+  const salesEmail = envManager.getEnv('SALES_ALERT_EMAIL', '');
+  const salesPhone = envManager.getEnv('SALES_ALERT_WHATSAPP_NUMBER', '');
   const smtpUser = envManager.getEnv('ALERT_SMTP_USER') || envManager.getEnv('GMAIL_USER') || email;
   const smtpPass = (envManager.getEnv('ALERT_SMTP_PASS') || envManager.getEnv('GMAIL_APP_PASSWORD') || '').replace(/\s+/g, '');
   return {
     email,
     whatsappNumber: normalizePhone(phone),
+    salesEmail: String(salesEmail || '').trim(),
+    salesWhatsappNumber: normalizePhone(salesPhone),
     smtpUser,
     smtpPass,
-    enabled: true
+    enabled: true,
+    salesEnabled: true,
+    urgentLeadAlertEnabled: true
   };
 }
 
@@ -105,14 +133,18 @@ async function ensureConfigLoaded() {
       if (doc.exists) {
         const data = doc.data();
         cachedConfig = {
-          email: (data.email !== undefined ? data.email : cachedConfig.email).trim(),
+          email: (data.email !== undefined ? String(data.email || '') : cachedConfig.email).trim(),
           whatsappNumber: normalizePhone(data.whatsappNumber !== undefined ? data.whatsappNumber : cachedConfig.whatsappNumber),
+          salesEmail: (data.salesEmail !== undefined ? String(data.salesEmail || '') : cachedConfig.salesEmail).trim(),
+          salesWhatsappNumber: normalizePhone(data.salesWhatsappNumber !== undefined ? data.salesWhatsappNumber : cachedConfig.salesWhatsappNumber),
           smtpUser: (data.smtpUser || data.email || cachedConfig.smtpUser || '').trim(),
           smtpPass: (data.smtpPass || cachedConfig.smtpPass || '').replace(/\s+/g, ''),
-          enabled: data.enabled !== false
+          enabled: data.enabled !== false,
+          salesEnabled: data.salesEnabled !== false,
+          urgentLeadAlertEnabled: data.urgentLeadAlertEnabled !== false
         };
         firestoreLoaded = true;
-        console.log(`[Alerts] Loaded alert config from Firestore -> Email: ${cachedConfig.email || '(auto)'}, WhatsApp: ${cachedConfig.whatsappNumber || '(not set)'}`);
+        console.log(`[Alerts] Loaded alert config from Firestore -> Dev Email: ${cachedConfig.email || '(auto)'}, Dev WA: ${cachedConfig.whatsappNumber || '(not set)'} | Sales Email: ${cachedConfig.salesEmail || '(not set)'}, Sales WA: ${cachedConfig.salesWhatsappNumber || '(not set)'}`);
       } else {
         firestoreLoaded = true;
       }
@@ -141,11 +173,17 @@ function getAlertConfigSafe() {
   return {
     email: cachedConfig.email,
     whatsappNumber: cachedConfig.whatsappNumber,
+    salesEmail: cachedConfig.salesEmail,
+    salesWhatsappNumber: cachedConfig.salesWhatsappNumber,
     smtpUser: cachedConfig.smtpUser,
     hasSmtpPass: Boolean(cachedConfig.smtpPass || envManager.getEnv('RESEND_API_KEY')),
     enabled: cachedConfig.enabled,
+    salesEnabled: cachedConfig.salesEnabled,
+    urgentLeadAlertEnabled: cachedConfig.urgentLeadAlertEnabled,
     maskedEmail: maskEmail(cachedConfig.email),
-    maskedPhone: maskPhone(cachedConfig.whatsappNumber)
+    maskedPhone: maskPhone(cachedConfig.whatsappNumber),
+    maskedSalesEmail: maskEmail(cachedConfig.salesEmail),
+    maskedSalesPhone: maskPhone(cachedConfig.salesWhatsappNumber)
   };
 }
 
@@ -154,10 +192,22 @@ async function getAlertConfigSafeAsync() {
   return getAlertConfigSafe();
 }
 
-async function saveAlertConfig({ email, whatsappNumber, smtpUser, smtpPass, enabled }) {
+async function saveAlertConfig({
+  email,
+  whatsappNumber,
+  salesEmail,
+  salesWhatsappNumber,
+  smtpUser,
+  smtpPass,
+  enabled,
+  salesEnabled,
+  urgentLeadAlertEnabled
+}) {
   await ensureConfigLoaded();
   const nextEmail = email !== undefined ? String(email).trim() : cachedConfig.email;
   const nextPhone = whatsappNumber !== undefined ? normalizePhone(whatsappNumber) : cachedConfig.whatsappNumber;
+  const nextSalesEmail = salesEmail !== undefined ? String(salesEmail).trim() : cachedConfig.salesEmail;
+  const nextSalesPhone = salesWhatsappNumber !== undefined ? normalizePhone(salesWhatsappNumber) : cachedConfig.salesWhatsappNumber;
   const nextSmtpUser = (smtpUser !== undefined && String(smtpUser).trim() !== '')
     ? String(smtpUser).trim()
     : (nextEmail || cachedConfig.smtpUser);
@@ -168,18 +218,26 @@ async function saveAlertConfig({ email, whatsappNumber, smtpUser, smtpPass, enab
   const updated = {
     email: nextEmail,
     whatsappNumber: nextPhone,
+    salesEmail: nextSalesEmail,
+    salesWhatsappNumber: nextSalesPhone,
     smtpUser: nextSmtpUser,
     smtpPass: nextSmtpPass,
     enabled: enabled !== undefined ? Boolean(enabled) : cachedConfig.enabled,
+    salesEnabled: salesEnabled !== undefined ? Boolean(salesEnabled) : cachedConfig.salesEnabled,
+    urgentLeadAlertEnabled: urgentLeadAlertEnabled !== undefined ? Boolean(urgentLeadAlertEnabled) : cachedConfig.urgentLeadAlertEnabled,
     updatedAt: new Date().toISOString()
   };
 
   cachedConfig = {
     email: updated.email,
     whatsappNumber: updated.whatsappNumber,
+    salesEmail: updated.salesEmail,
+    salesWhatsappNumber: updated.salesWhatsappNumber,
     smtpUser: updated.smtpUser,
     smtpPass: updated.smtpPass,
-    enabled: updated.enabled
+    enabled: updated.enabled,
+    salesEnabled: updated.salesEnabled,
+    urgentLeadAlertEnabled: updated.urgentLeadAlertEnabled
   };
   firestoreLoaded = true;
 
@@ -203,9 +261,12 @@ async function getRecentAlerts(limit = 20) {
   }
 }
 
-async function deliverEmail({ to, subject, text, html }) {
+async function deliverEmail({ to, subject, text, html, emptyReason, fromName }) {
   if (!to) {
-    return { sent: false, reason: 'No alert/recovery email configured (set in Settings -> Alerts or Meta Business Profile)' };
+    return {
+      sent: false,
+      reason: emptyReason || 'No alert/recovery email configured (set in Settings -> Alerts)'
+    };
   }
 
   // Option A: Resend API if RESEND_API_KEY is set
@@ -215,7 +276,7 @@ async function deliverEmail({ to, subject, text, html }) {
       await axios.post(
         'https://api.resend.com/emails',
         {
-          from: envManager.getEnv('RESEND_FROM', 'CRM Alerts <onboarding@resend.dev>'),
+          from: envManager.getEnv('RESEND_FROM', `${fromName || 'CRM Alerts'} <onboarding@resend.dev>`),
           to: [to],
           subject,
           html
@@ -235,7 +296,7 @@ async function deliverEmail({ to, subject, text, html }) {
   }
 
   // Option B: Gmail SMTP via Nodemailer
-  const smtpUser = cachedConfig.smtpUser || to;
+  const smtpUser = cachedConfig.smtpUser || envManager.getEnv('GMAIL_USER') || cachedConfig.email || to;
   const smtpPass = cachedConfig.smtpPass;
 
   if (!smtpPass) {
@@ -255,7 +316,7 @@ async function deliverEmail({ to, subject, text, html }) {
     });
 
     await transporter.sendMail({
-      from: `"CRM System Alerts" <${smtpUser}>`,
+      from: `"${fromName || 'CRM System Alerts'}" <${smtpUser}>`,
       to,
       subject,
       text,
@@ -269,14 +330,17 @@ async function deliverEmail({ to, subject, text, html }) {
   }
 }
 
-async function deliverWhatsAppText(targetPhone, bodyText) {
+async function deliverWhatsAppText(targetPhone, bodyText, { emptyReason } = {}) {
   const WHATSAPP_TOKEN = envManager.getEnv('WHATSAPP_ACCESS_TOKEN') || envManager.getEnv('WHATSAPP_TOKEN');
   const WHATSAPP_PHONE_ID = envManager.getEnv('WHATSAPP_PHONE_NUMBER_ID') || envManager.getEnv('WHATSAPP_PHONE_ID');
   const graphVersion = envManager.getEnv('META_GRAPH_API_VERSION', 'v20.0');
   const cleanPhone = normalizePhone(targetPhone);
 
   if (!cleanPhone) {
-    return { sent: false, reason: 'No owner WhatsApp number configured in Settings -> Alerts' };
+    return {
+      sent: false,
+      reason: emptyReason || 'No WhatsApp alert number configured in Settings -> Alerts'
+    };
   }
   if (!WHATSAPP_TOKEN || !WHATSAPP_PHONE_ID) {
     return { sent: false, reason: 'WhatsApp API credentials missing in .env' };
@@ -309,18 +373,45 @@ async function deliverWhatsAppText(targetPhone, bodyText) {
   }
 }
 
-function buildAlertEmailHtml({ category, title, message, details, timestampStr }) {
+function buildSalesNotificationEmailHtml({ subType, title, message, details, timestampStr, systemName }) {
   const esc = (s) => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const badgeText = subType === 'LEAD' ? 'IMMEDIATE CONTACT' : (subType === 'PAYMENT' ? 'PAYMENT UPDATE' : 'SALES NOTIFICATION');
+  const headerSub = systemName ? `${systemName} • Client Sales & Lead Notifications` : 'Client Sales & Payment Notifications';
+  return `
+    <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, sans-serif; max-width: 600px; margin: 0 auto; border: 1px solid #a7f3d0; border-radius: 10px; overflow: hidden;">
+      <div style="background: #059669; color: #ffffff; padding: 16px 20px;">
+        <h2 style="margin: 0; font-size: 18px;">${esc(title)}</h2>
+        <div style="font-size: 13px; opacity: 0.92; margin-top: 4px;">${esc(headerSub)}</div>
+      </div>
+      <div style="padding: 20px; background: #ffffff; color: #111827;">
+        <p style="margin: 0 0 12px 0; font-size: 13px;">
+          <span style="background: #d1fae5; color: #065f46; padding: 3px 10px; border-radius: 999px; font-weight: 700; letter-spacing: 0.02em;">${esc(badgeText)}</span>
+          <span style="color: #6b7280; margin-left: 8px;">${esc(timestampStr)}</span>
+        </p>
+        <div style="background: #ecfdf5; border-left: 4px solid #10b981; padding: 12px 14px; border-radius: 6px; font-size: 14px; color: #065f46; white-space: pre-wrap;">${esc(message)}</div>
+        ${details ? `<div style="margin-top: 14px; background: #f8fafc; border: 1px solid #e2e8f0; padding: 12px 14px; border-radius: 6px; font-size: 13px; line-height: 1.55; color: #1f2937; white-space: pre-wrap;">${esc(details)}</div>` : ''}
+      </div>
+      <div style="background: #f9fafb; padding: 12px 20px; font-size: 12px; color: #6b7280; border-top: 1px solid #e5e7eb;">
+        Sent automatically by ${esc(systemName || 'your WhatsApp CRM')} Sales Alert Center.
+      </div>
+    </div>
+  `;
+}
+
+function buildAlertEmailHtml({ category, title, message, details, timestampStr, identity }) {
+  const esc = (s) => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const sysText = identity?.textBlock || '';
   return `
     <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, sans-serif; max-width: 600px; margin: 0 auto; border: 1px solid #fecaca; border-radius: 10px; overflow: hidden;">
       <div style="background: #dc2626; color: #ffffff; padding: 16px 20px;">
         <h2 style="margin: 0; font-size: 18px;">🚨 VERY IMPORTANT SYSTEM ALERT</h2>
-        <div style="font-size: 13px; opacity: 0.9; margin-top: 4px;">WhatsApp Automation &amp; CRM Monitor</div>
+        <div style="font-size: 13px; opacity: 0.9; margin-top: 4px;">${esc(identity?.systemName || 'WhatsApp Automation & CRM')} • System Monitor</div>
       </div>
       <div style="padding: 20px; background: #ffffff; color: #111827;">
         <p style="margin: 0 0 12px 0; font-size: 14px;"><strong>Category:</strong> <span style="background: #fee2e2; color: #b91c1c; padding: 2px 8px; border-radius: 999px; font-weight: 700;">${esc(category)}</span></p>
         <p style="margin: 0 0 12px 0; font-size: 15px;"><strong>Issue:</strong> ${esc(title)}</p>
         <p style="margin: 0 0 12px 0; font-size: 13px; color: #6b7280;"><strong>Time (IST):</strong> ${esc(timestampStr)}</p>
+        ${sysText ? `<div style="margin-bottom: 12px; background: #f8fafc; border: 1px solid #e2e8f0; padding: 8px 12px; border-radius: 6px; font-size: 12px; color: #475569; white-space: pre-wrap;">${esc(sysText)}</div>` : ''}
         <div style="background: #fef2f2; border-left: 4px solid #ef4444; padding: 12px 14px; border-radius: 6px; font-size: 13.5px; color: #991b1b; white-space: pre-wrap;">${esc(message)}</div>
         ${details ? `<div style="margin-top: 14px; background: #f8fafc; border: 1px solid #e2e8f0; padding: 12px; border-radius: 6px; font-family: monospace; font-size: 12px; color: #334155; white-space: pre-wrap;">${esc(details)}</div>` : ''}
       </div>
@@ -332,27 +423,56 @@ function buildAlertEmailHtml({ category, title, message, details, timestampStr }
 }
 
 /**
- * Send a critical system alert to the dynamically configured owner Email and WhatsApp.
+ * Send a notification routed strictly either to Client Sales contacts (category === 'SALES')
+ * or Developer/Admin contacts (SERVER / AI / META / TEST). Never falls back across channels.
  */
-async function sendSystemAlert({ category = 'SERVER', title = 'System Error', message = 'Unknown error', details = '', force = false }) {
+async function sendSystemAlert({
+  category = 'SERVER',
+  subType = '',
+  title = 'System Error',
+  message = 'Unknown error',
+  details = '',
+  force = false,
+  dedupeKeyOverride = ''
+}) {
   await ensureConfigLoaded();
 
-  if (!cachedConfig.enabled && !force) {
-    return { skipped: true, reason: 'Alerts disabled' };
-  }
-  if (isSendingAlert && !force) {
-    return { skipped: true, reason: 'Alert already in progress' };
+  const upperCat = String(category || 'SERVER').toUpperCase();
+  const cleanSubType = String(subType || '').toUpperCase();
+  const isSalesAlert = upperCat === 'SALES';
+
+  if (!force) {
+    if (isSalesAlert) {
+      if (cleanSubType === 'LEAD' && !cachedConfig.urgentLeadAlertEnabled) {
+        return { skipped: true, routedTo: 'sales', reason: 'Immediate contact lead alerts disabled' };
+      }
+      if (cleanSubType !== 'LEAD' && !cachedConfig.salesEnabled) {
+        return { skipped: true, routedTo: 'sales', reason: 'Client sales/payment alerts disabled' };
+      }
+    } else if (!cachedConfig.enabled) {
+      return { skipped: true, routedTo: 'system', reason: 'Developer system error alerts disabled' };
+    }
   }
 
-  const dedupeKey = `${category}:${title}`;
+  if (isSalesAlert) {
+    if (isSendingSalesAlert && !force) {
+      return { skipped: true, routedTo: 'sales', reason: 'Sales alert already in progress' };
+    }
+  } else if (isSendingSystemAlert && !force) {
+    return { skipped: true, routedTo: 'system', reason: 'System alert already in progress' };
+  }
+
+  const dedupeKey = dedupeKeyOverride ? String(dedupeKeyOverride) : `${upperCat}:${title}`;
   const lastSent = recentAlertTimestamps.get(dedupeKey) || 0;
   if (!force && Date.now() - lastSent < COOLDOWN_MS) {
-    return { skipped: true, reason: 'Cooldown active (already alerted within 5 mins)' };
+    return { skipped: true, routedTo: isSalesAlert ? 'sales' : 'system', reason: 'Cooldown active (already alerted within 5 mins)' };
   }
 
   recentAlertTimestamps.set(dedupeKey, Date.now());
-  isSendingAlert = true;
+  if (isSalesAlert) isSendingSalesAlert = true;
+  else isSendingSystemAlert = true;
 
+  const identity = getSystemIdentity();
   const timestampIso = new Date().toISOString();
   const timestampStr = new Date().toLocaleString('en-IN', {
     timeZone: 'Asia/Kolkata',
@@ -360,44 +480,111 @@ async function sendSystemAlert({ category = 'SERVER', title = 'System Error', me
     timeStyle: 'medium'
   });
 
-  const urgentBody =
-    `🚨 VERY IMPORTANT SYSTEM ALERT 🚨\n\n` +
-    `Type: ${category}\n` +
-    `Issue: ${title}\n` +
-    `Error: ${String(message || '').slice(0, 400)}\n` +
-    `Time: ${timestampStr}\n\n` +
-    `Please check your Server / Meta / AI dashboard immediately.`;
+  // Strict channel separation — never fall back between Client Sales and Developer Admin contacts
+  const targetEmail = isSalesAlert ? cachedConfig.salesEmail : cachedConfig.email;
+  const targetWhatsapp = isSalesAlert ? cachedConfig.salesWhatsappNumber : cachedConfig.whatsappNumber;
+
+  let emailPayload;
+  let waBody;
+  let emptyEmailReason;
+  let emptyWaReason;
+
+  if (isSalesAlert) {
+    emptyEmailReason = 'No client/sales alert email configured (set in Settings -> Alerts)';
+    emptyWaReason = 'No client/sales WhatsApp number configured (set in Settings -> Alerts)';
+    const subjIcon = cleanSubType === 'LEAD' ? '📞' : '💰';
+    emailPayload = {
+      to: targetEmail,
+      subject: `${subjIcon} [${identity.systemName}] ${title}`,
+      text: `${title}\n${identity.systemName} • ${timestampStr}\n\n${message}${details ? `\n\n${details}` : ''}`,
+      html: buildSalesNotificationEmailHtml({
+        subType: cleanSubType,
+        title,
+        message,
+        details,
+        timestampStr,
+        systemName: identity.systemName
+      }),
+      emptyReason: emptyEmailReason,
+      fromName: `${identity.systemName} Sales Alerts`
+    };
+    waBody =
+      `*${title}*\n` +
+      `_${identity.systemName} • ${timestampStr}_\n\n` +
+      `${String(message || '').slice(0, 600)}` +
+      (details ? `\n\n${String(details).slice(0, 600)}` : '');
+  } else {
+    emptyEmailReason = 'No developer/admin alert email configured (set in Settings -> Alerts)';
+    emptyWaReason = 'No developer/admin WhatsApp number configured (set in Settings -> Alerts)';
+    emailPayload = {
+      to: targetEmail,
+      subject: `🚨 [URGENT ALERT] [${identity.systemName}] ${upperCat}: ${title}`,
+      text: `VERY IMPORTANT SYSTEM ALERT\n\n${identity.textBlock}\nCategory: ${upperCat}\nIssue: ${title}\nTime: ${timestampStr}\nError: ${message}\n${details ? `\nDetails:\n${details}` : ''}`,
+      html: buildAlertEmailHtml({
+        category: upperCat,
+        title,
+        message,
+        details,
+        timestampStr,
+        identity
+      }),
+      emptyReason: emptyEmailReason,
+      fromName: `${identity.systemName} System Monitor`
+    };
+    waBody =
+      `🚨 VERY IMPORTANT SYSTEM ALERT 🚨\n\n` +
+      `${identity.textBlock}\n` +
+      `Type: ${upperCat}\n` +
+      `Issue: ${title}\n` +
+      `Error: ${String(message || '').slice(0, 400)}\n` +
+      `Time: ${timestampStr}\n\n` +
+      `Please check your Server / Meta / AI dashboard immediately.`;
+  }
 
   try {
     const [emailResult, whatsappResult] = await Promise.all([
-      deliverEmail({
-        to: cachedConfig.email,
-        subject: `🚨 [URGENT ALERT] ${category}: ${title}`,
-        text: `VERY IMPORTANT SYSTEM ALERT\n\nCategory: ${category}\nIssue: ${title}\nTime: ${timestampStr}\nError: ${message}\n${details ? `\nDetails:\n${details}` : ''}`,
-        html: buildAlertEmailHtml({ category, title, message, details, timestampStr })
-      }),
-      deliverWhatsAppText(cachedConfig.whatsappNumber, urgentBody)
+      deliverEmail(emailPayload),
+      deliverWhatsAppText(targetWhatsapp, waBody, { emptyReason: emptyWaReason })
     ]);
 
+    const emailStatus = emailResult.sent
+      ? `Sent (${emailResult.via})`
+      : `Not sent: ${emailResult.reason}`;
+    const whatsappStatus = whatsappResult.sent
+      ? 'Sent'
+      : `Not sent: ${whatsappResult.reason}`;
+
+    if (!emailResult.sent && !targetEmail) {
+      console.log(`[Alerts] (${isSalesAlert ? 'SALES' : upperCat}) Email skipped: ${emailResult.reason}`);
+    }
+    if (!whatsappResult.sent && !targetWhatsapp) {
+      console.log(`[Alerts] (${isSalesAlert ? 'SALES' : upperCat}) WhatsApp skipped: ${whatsappResult.reason}`);
+    }
+
     db.collection('system_alerts').add({
-      category,
+      category: upperCat,
+      subType: cleanSubType || null,
+      routedTo: isSalesAlert ? 'sales' : 'system',
+      systemName: identity.systemName,
       title,
       message: String(message || '').slice(0, 1000),
       details: String(details || '').slice(0, 1500),
-      emailTo: cachedConfig.email,
-      whatsappTo: cachedConfig.whatsappNumber,
-      emailStatus: emailResult.sent ? `Sent (${emailResult.via})` : `Failed: ${emailResult.reason}`,
-      whatsappStatus: whatsappResult.sent ? 'Sent' : `Failed: ${whatsappResult.reason}`,
+      emailTo: targetEmail || '',
+      whatsappTo: targetWhatsapp || '',
+      emailStatus,
+      whatsappStatus,
       timestamp: timestampIso
     }).catch(() => {});
 
     return {
       success: true,
+      routedTo: isSalesAlert ? 'sales' : 'system',
       email: emailResult,
       whatsapp: whatsappResult
     };
   } finally {
-    isSendingAlert = false;
+    if (isSalesAlert) isSendingSalesAlert = false;
+    else isSendingSystemAlert = false;
   }
 }
 

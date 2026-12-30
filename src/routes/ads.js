@@ -373,6 +373,7 @@ router.get('/campaigns', async (req, res) => {
 
       const firstAd = mc.ads?.data?.[0] || null;
       const creative = metaAdsService.extractCreativeDetails(firstAd?.creative);
+      const ins = mc.insights?.data?.[0] || null;
 
       return {
         id: mc.id,
@@ -380,6 +381,10 @@ router.get('/campaigns', async (req, res) => {
         name: mc.name,
         destinationType: mc.objective || 'META_CAMPAIGN',
         dailyBudget: b,
+        spend: Number(ins?.spend || 0),
+        impressions: Number(ins?.impressions || 0),
+        reach: Number(ins?.reach || 0),
+        clicks: Number(ins?.clicks || 0),
         approved: true,
         published: true,
         status: mc.status || 'PAUSED',
@@ -416,6 +421,10 @@ router.get('/campaigns', async (req, res) => {
             ...c,
             status: live.status,
             dailyBudget: live.dailyBudget || c.dailyBudget,
+            spend: live.spend || 0,
+            impressions: live.impressions || 0,
+            reach: live.reach || 0,
+            clicks: live.clicks || 0,
             source: 'META_LIVE'
           });
         } else {
@@ -631,10 +640,12 @@ router.post('/campaigns/:id/publish', async (req, res) => {
       }
     }
 
+    const resolvedIgActorId = c.instagramActorId || await metaAdsService.resolvePageInstagramActorId(c.pageId);
+
     const metaCreative = await metaAdsService.createAdCreative(c.adAccountId, {
       name: `${c.name} - Creative`,
       pageId: c.pageId,
-      instagramActorId: c.instagramActorId,
+      instagramActorId: resolvedIgActorId || null,
       mediaType: isVideoDraft ? 'VIDEO' : 'IMAGE',
       videoId: resolvedVideoId || undefined,
       thumbnailHash: c.thumbnailHash || undefined,
@@ -717,6 +728,24 @@ router.put('/campaigns/:id/live', async (req, res) => {
       if (!snap.empty) {
         await snap.docs[0].ref.update({
           ...req.body,
+          updated_at: new Date().toISOString()
+        });
+      } else {
+        await db.collection('ad_campaigns').add({
+          meta_campaign_id: id,
+          name: req.body?.name || '',
+          aiProfileId: req.body?.aiProfileId || '',
+          leadType: req.body?.leadType || 'AUTO',
+          welcomeMessage: req.body?.welcomeMessage || '',
+          prefilledMessage: req.body?.prefilledMessage || '',
+          primaryText: req.body?.primaryText || '',
+          headline: req.body?.headline || '',
+          description: req.body?.description || '',
+          dailyBudget: req.body?.dailyBudget || '',
+          published: true,
+          status: 'PAUSED',
+          source: 'META_LIVE',
+          created_at: new Date().toISOString(),
           updated_at: new Date().toISOString()
         });
       }
@@ -860,9 +889,11 @@ router.get('/campaigns/:id/details', async (req, res) => {
       gender: live?.gender || stored?.gender || 'ALL',
       interests: (live?.interests && live.interests.length > 0) ? live.interests : storedInterests,
       linkUrl: live?.linkUrl || stored?.websiteUrl || '',
-      welcomeMessage: stored?.welcomeMessage || '',
-      prefilledMessage: stored?.prefilledMessage || '',
-      advantageMusic: Boolean(stored?.advantageMusic)
+      welcomeMessage: stored?.welcomeMessage || live?.welcomeMessage || '',
+      prefilledMessage: stored?.prefilledMessage || live?.prefilledMessage || '',
+      advantageMusic: Boolean(stored?.advantageMusic),
+      aiProfileId: stored?.aiProfileId || '',
+      leadType: stored?.leadType || 'AUTO'
     };
 
     res.json({ success: true, details });
