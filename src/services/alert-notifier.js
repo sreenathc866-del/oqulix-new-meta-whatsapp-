@@ -641,6 +641,7 @@ async function sendPinResetOtp(otpCode) {
 module.exports = {
   sendSystemAlert,
   sendPinResetOtp,
+  deliverWhatsAppText,
   getAlertConfigSafe,
   getAlertConfigSafeAsync,
   saveAlertConfig,

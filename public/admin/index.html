@@ -14,7 +14,7 @@
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="default">
     <meta name="apple-mobile-web-app-title" content="WhatsApp CRM">
-    <link rel="stylesheet" href="style.css?v=47">
+    <link rel="stylesheet" href="style.css?v=48">
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
     <!-- Leaflet CSS & JS for Interactive Audience Radius Map -->
     <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="" />
@@ -561,52 +561,164 @@
         </section>
 
         <!-- Bulk Send Panel -->
-        <section class="detail-panel" id="bulk-panel" style="display: none; padding: 2rem; background: var(--bg-primary); align-items: center; justify-content: flex-start; overflow-y: auto; height: 100%;">
-            <div class="bulk-inner" style="position: relative; width: 100%; max-width: 600px; background: var(--bg-surface); color: var(--text-primary); padding: 2rem; border-radius: 8px; border: 1px solid var(--border-color); box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1); margin-top: 2rem; margin-bottom: 2rem;">
+        <section class="detail-panel" id="bulk-panel" style="display: none; padding: 1.25rem; background: var(--bg-primary); align-items: center; justify-content: flex-start; overflow-y: auto; height: 100%;">
+            <div class="bulk-inner" style="position: relative; width: 100%; max-width: 720px; background: var(--bg-surface); color: var(--text-primary); padding: 1.5rem; border-radius: 12px; border: 1px solid var(--border-color); box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08); margin-top: 0.75rem; margin-bottom: 2rem;">
                 <button type="button" onclick="hideBulkPanel()" class="panel-top-close-btn" title="Close Bulk Broadcast">✕</button>
-                <h2 style="margin-bottom: 1.5rem; padding-right: 2.2rem;">
+                <h2 style="margin-bottom: 0.35rem; padding-right: 2.2rem;">
                     📣 Bulk Broadcast
                 </h2>
-                
-                <div style="margin-bottom: 1rem;">
-                    <label style="display: block; margin-bottom: 0.5rem; font-weight: 600;">Template Name</label>
-                    <input type="text" id="bulk-template" style="width: 100%; padding: 10px; border: 1px solid #d1d5db; border-radius: 4px; outline: none; font-size: 1rem;">
-                    <small style="color: #6b7280;">The exact name of your approved Meta template.</small>
-                </div>
-                
-                <div style="margin-bottom: 1rem;">
-                    <label style="display: block; margin-bottom: 0.5rem; font-weight: 600;">Language Code</label>
-                    <input type="text" id="bulk-language" value="en" style="width: 100%; padding: 10px; border: 1px solid #d1d5db; border-radius: 4px; outline: none; font-size: 1rem;">
-                </div>
-                
-                <div style="margin-bottom: 1rem;">
-                    <label style="display: block; margin-bottom: 0.5rem; font-weight: 600;">Header Image (Optional)</label>
-                    <input type="text" id="bulk-image-url" placeholder="Paste image URL here..." style="width: 100%; padding: 10px; border: 1px solid #d1d5db; border-radius: 4px; outline: none; font-size: 1rem; margin-bottom: 0.5rem;">
-                    <div style="text-align: center; font-weight: bold; margin-bottom: 0.5rem; color: #6b7280;">OR</div>
-                    <input type="file" id="bulk-image-file" accept="image/jpeg, image/png" style="width: 100%; padding: 10px; border: 1px solid #d1d5db; border-radius: 4px; background: white;">
-                    <small style="color: #6b7280; display: block; margin-top: 0.5rem;">If your template requires a picture, paste the public link OR upload a local image (JPEG/PNG).</small>
+                <p style="font-size: 0.8rem; color: var(--text-secondary); margin: 0 0 1.2rem 0;">
+                    High-speed background queue — handles 50 to 5,000+ numbers without stopping on errors, auto-fixes formats &amp; country codes, and alerts <strong>+91 94976 94866</strong> on server problems.
+                </p>
+
+                <div class="bulk-two-col">
+                    <div>
+                        <label style="display: block; margin-bottom: 0.4rem; font-weight: 600; font-size: 0.86rem;">Template Name</label>
+                        <input type="text" id="bulk-template" placeholder="e.g. newyear" style="width: 100%; padding: 9px 11px; border: 1px solid var(--border-color); border-radius: 8px; outline: none; font-size: 0.94rem; background: var(--bg-primary); color: var(--text-primary);">
+                        <small style="color: var(--text-secondary); font-size: 0.74rem;">Exact name of your approved Meta template.</small>
+                    </div>
+                    <div>
+                        <label style="display: block; margin-bottom: 0.4rem; font-weight: 600; font-size: 0.86rem;">Language Code</label>
+                        <input type="text" id="bulk-language" value="en" style="width: 100%; padding: 9px 11px; border: 1px solid var(--border-color); border-radius: 8px; outline: none; font-size: 0.94rem; background: var(--bg-primary); color: var(--text-primary);">
+                        <small style="color: var(--text-secondary); font-size: 0.74rem;">Use <code>en</code> for English (or <code>en_US</code>).</small>
+                    </div>
                 </div>
 
                 <div style="margin-bottom: 1rem;">
-                    <label style="display: block; margin-bottom: 0.5rem; font-weight: 600;">Template Variables (Optional)</label>
-                    <input type="text" id="bulk-variables" style="width: 100%; padding: 10px; border: 1px solid #d1d5db; border-radius: 4px; outline: none; font-size: 1rem;">
-                    <small style="color: #6b7280;">Comma-separated values for your template body variables (e.g., {{1}}, {{2}}).</small>
+                    <label style="display: block; margin-bottom: 0.4rem; font-weight: 600; font-size: 0.86rem;">Header Image (Optional — Required if Template Has Image Header)</label>
+                    <input type="text" id="bulk-image-url" placeholder="Paste public image URL here..." style="width: 100%; padding: 9px 11px; border: 1px solid var(--border-color); border-radius: 8px; outline: none; font-size: 0.9rem; margin-bottom: 0.45rem; background: var(--bg-primary); color: var(--text-primary);">
+                    <div style="display: flex; align-items: center; gap: 8px;">
+                        <span style="font-size: 0.74rem; font-weight: 700; color: var(--text-secondary);">OR</span>
+                        <input type="file" id="bulk-image-file" accept="image/jpeg, image/png" style="flex: 1; padding: 7px 10px; border: 1px solid var(--border-color); border-radius: 8px; background: var(--bg-primary); color: var(--text-primary); font-size: 0.84rem;">
+                    </div>
+                    <small style="color: var(--text-secondary); display: block; margin-top: 0.35rem; font-size: 0.74rem;">Uploaded once to Meta and reused for all recipients.</small>
                 </div>
 
-                <div style="margin-bottom: 1rem;">
-                    <label style="display: block; margin-bottom: 0.5rem; font-weight: 600;">Message Preview / Chat Log</label>
-                    <textarea id="bulk-message-text" rows="2" placeholder="Type the actual text of your template here. This will be shown in the chat window..." style="width: 100%; padding: 10px; border: 1px solid #d1d5db; border-radius: 4px; outline: none; font-size: 1rem; resize: vertical;"></textarea>
-                    <small style="color: #6b7280;">Because we use Meta Templates, whatever you type here will be saved as the chat log.</small>
+                <div class="bulk-two-col">
+                    <div>
+                        <label style="display: block; margin-bottom: 0.4rem; font-weight: 600; font-size: 0.86rem;">Template Variables (Optional)</label>
+                        <input type="text" id="bulk-variables" placeholder="Leave blank if no {{1}}" style="width: 100%; padding: 9px 11px; border: 1px solid var(--border-color); border-radius: 8px; outline: none; font-size: 0.9rem; background: var(--bg-primary); color: var(--text-primary);">
+                        <small style="color: var(--text-secondary); font-size: 0.74rem;">Comma-separated values for {{1}}, {{2}}.</small>
+                    </div>
+                    <div>
+                        <label style="display: block; margin-bottom: 0.4rem; font-weight: 600; font-size: 0.86rem;">Message Preview / Chat Log</label>
+                        <input type="text" id="bulk-message-text" placeholder="Optional text saved to chat log..." style="width: 100%; padding: 9px 11px; border: 1px solid var(--border-color); border-radius: 8px; outline: none; font-size: 0.9rem; background: var(--bg-primary); color: var(--text-primary);">
+                        <small style="color: var(--text-secondary); font-size: 0.74rem;">Shown inside the CRM chat bubble.</small>
+                    </div>
                 </div>
 
-                <div style="margin-bottom: 1.5rem;">
-                    <label style="display: block; margin-bottom: 0.5rem; font-weight: 600;">Phone Numbers</label>
-                    <textarea id="bulk-numbers" rows="8" placeholder="Paste phone numbers here (one per line, with country code)" style="width: 100%; padding: 10px; border: 1px solid #d1d5db; border-radius: 4px; outline: none; resize: vertical; font-size: 1rem;"></textarea>
+                <!-- Smart Recipients, Country Code & AI File Importer -->
+                <div class="bulk-recipients-card">
+                    <div class="bulk-recipients-head">
+                        <label style="font-weight: 700; font-size: 0.9rem; margin: 0;">📱 Recipients &amp; Smart Number Formatter</label>
+                        <div class="bulk-cc-wrap">
+                            <label for="bulk-default-cc" style="font-size: 0.75rem; font-weight: 600; color: var(--text-secondary);">Default Country:</label>
+                            <select id="bulk-default-cc" onchange="onBulkCountryCodeChange()" class="bulk-cc-select">
+                                <option value="91" selected>🇮🇳 +91 (India)</option>
+                                <option value="971">🇦🇪 +971 (UAE)</option>
+                                <option value="974">🇶🇦 +974 (Qatar)</option>
+                                <option value="966">🇸🇦 +966 (Saudi)</option>
+                                <option value="968">🇴🇲 +968 (Oman)</option>
+                                <option value="44">🇬🇧 +44 (UK)</option>
+                                <option value="1">🇺🇸 +1 (US/CA)</option>
+                                <option value="CUSTOM">🌐 Custom...</option>
+                            </select>
+                            <input type="text" id="bulk-custom-cc" placeholder="e.g. 65" oninput="refreshBulkNumbersPreview()" style="display: none; width: 64px; padding: 5px 7px; border: 1px solid var(--border-color); border-radius: 6px; font-size: 0.78rem; background: var(--bg-primary); color: var(--text-primary);">
+                        </div>
+                    </div>
+
+                    <!-- File Upload + AI Extract + CRM Load Toolbar -->
+                    <div class="bulk-import-toolbar">
+                        <input type="file" id="bulk-import-file" accept=".xlsx,.xls,.csv,.tsv,.txt,.vcf,.pdf,image/*" style="display: none;" onchange="handleBulkContactsFileImport(event)">
+                        <button type="button" id="bulk-file-import-btn" class="bulk-tool-btn is-primary" onclick="document.getElementById('bulk-import-file').click()" title="Upload Excel, CSV, VCF contacts, TXT, PDF, or Photo/Screenshot">
+                            📂 Upload File (Excel / CSV / PDF / Photo)
+                        </button>
+                        <button type="button" id="bulk-ai-extract-btn" class="bulk-tool-btn is-ai" onclick="extractBulkNumbersWithAI()" title="Use Gemini AI to pull clean phone numbers from messy pasted text">
+                            ✨ AI Extract Text
+                        </button>
+                        <button type="button" class="bulk-tool-btn" onclick="applyBulkNumbersClean()" title="Auto-remove spaces, add country code, and remove duplicates">
+                            🧹 Clean &amp; Format
+                        </button>
+                        <select id="bulk-crm-load-select" class="bulk-tool-select" onchange="loadCrmLeadsIntoBulk(this.value); this.value='';">
+                            <option value="">📋 Load CRM Leads...</option>
+                            <option value="ALL">All CRM Leads</option>
+                            <option value="HIGH">High Score (75+)</option>
+                            <option value="DISTRIBUTOR">🤝 Distributors Only</option>
+                            <option value="CLIENT">🏥 Clients Only</option>
+                        </select>
+                        <label class="bulk-append-toggle" title="Checked = add to existing numbers; Unchecked = replace list">
+                            <input type="checkbox" id="bulk-import-append" checked>
+                            <span>Append</span>
+                        </label>
+                    </div>
+
+                    <div id="bulk-import-feedback" class="bulk-import-feedback" style="display: none;"></div>
+
+                    <textarea id="bulk-numbers" rows="7" oninput="refreshBulkNumbersPreview()" placeholder="Paste numbers in ANY format — spaces, dashes, missing country code, commas, or mixed text like:&#10;94976 94866&#10;+91 98765-43210&#10;09123456789&#10;Dr. Arun - 9847012345" style="width: 100%; padding: 10px 12px; border: 1px solid var(--border-color); border-radius: 8px; outline: none; resize: vertical; font-size: 0.92rem; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; background: var(--bg-primary); color: var(--text-primary);"></textarea>
+
+                    <!-- Live Clean Summary Pills -->
+                    <div id="bulk-preview-pills" class="bulk-preview-pills">
+                        <span class="bulk-pill is-valid">✅ Ready: <strong id="bulk-count-valid">0</strong></span>
+                        <span class="bulk-pill is-dup" id="bulk-pill-dup" style="display: none;">🔁 Duplicates removed: <strong id="bulk-count-dup">0</strong></span>
+                        <span class="bulk-pill is-invalid" id="bulk-pill-invalid" style="display: none; cursor: pointer;" onclick="toggleBulkInvalidList()" title="Click to inspect skipped entries">⚠️ Invalid skipped: <strong id="bulk-count-invalid">0</strong> ▾</span>
+                        <button type="button" onclick="clearBulkNumbersBox()" class="bulk-clear-link">Clear</button>
+                    </div>
+                    <div id="bulk-invalid-preview" class="bulk-invalid-preview" style="display: none;"></div>
                 </div>
 
-                <button id="bulk-send-btn" class="primary-btn" onclick="sendBulkBroadcast()" style="width: 100%; background-color: #10b981; font-size: 1.1rem; padding: 12px;">🚀 Send Broadcast</button>
-                
-                <div id="bulk-status" style="margin-top: 1rem; padding: 1rem; border-radius: 4px; display: none; background: #f3f4f6;"></div>
+                <!-- Send & Stop Action Buttons -->
+                <div class="bulk-action-row">
+                    <button id="bulk-send-btn" class="primary-btn" onclick="sendBulkBroadcast()" style="flex: 1; background-color: #10b981; font-size: 1rem; padding: 12px 16px; font-weight: 700;">🚀 Send Broadcast</button>
+                    <button id="bulk-cancel-btn" type="button" onclick="cancelActiveBulkBroadcast()" style="display: none; background-color: #ef4444; color: #ffffff; border: none; border-radius: 8px; padding: 12px 16px; font-size: 0.92rem; font-weight: 700; cursor: pointer;">⏹ Stop</button>
+                </div>
+
+                <!-- Live Progress & Separate Successful / Failed Results -->
+                <div id="bulk-progress-card" class="bulk-progress-card" style="display: none;">
+                    <div class="bulk-progress-header">
+                        <div id="bulk-progress-title" style="font-weight: 800; font-size: 0.92rem;">🚀 Broadcast in Progress...</div>
+                        <div id="bulk-progress-pct" style="font-weight: 800; font-size: 0.88rem; color: #059669;">0%</div>
+                    </div>
+                    <div class="bulk-progress-track">
+                        <div id="bulk-progress-bar" class="bulk-progress-fill" style="width: 0%;"></div>
+                    </div>
+                    <div id="bulk-progress-meta" style="font-size: 0.76rem; color: var(--text-secondary); margin-top: 6px;"></div>
+
+                    <!-- 3 Stat Tiles -->
+                    <div class="bulk-stats-grid">
+                        <div class="bulk-stat-tile is-ok" onclick="switchBulkResultTab('succeeded')">
+                            <div class="bulk-stat-label">✅ Successful</div>
+                            <div class="bulk-stat-value" id="bulk-stat-ok">0</div>
+                        </div>
+                        <div class="bulk-stat-tile is-fail" onclick="switchBulkResultTab('failed')">
+                            <div class="bulk-stat-label">❌ Failed</div>
+                            <div class="bulk-stat-value" id="bulk-stat-fail">0</div>
+                        </div>
+                        <div class="bulk-stat-tile is-rem">
+                            <div class="bulk-stat-label">⏳ Remaining</div>
+                            <div class="bulk-stat-value" id="bulk-stat-rem">0</div>
+                        </div>
+                    </div>
+
+                    <!-- Separate Successful & Failed Tabs -->
+                    <div class="bulk-result-tabs">
+                        <button type="button" id="bulk-tab-succeeded" class="bulk-result-tab active" onclick="switchBulkResultTab('succeeded')">
+                            ✅ Successful (<span id="bulk-tab-ok-count">0</span>)
+                        </button>
+                        <button type="button" id="bulk-tab-failed" class="bulk-result-tab" onclick="switchBulkResultTab('failed')">
+                            ❌ Failed (<span id="bulk-tab-fail-count">0</span>)
+                        </button>
+                    </div>
+
+                    <div id="bulk-result-actions" class="bulk-result-actions">
+                        <button type="button" id="bulk-retry-failed-btn" class="bulk-mini-btn is-retry" style="display: none;" onclick="retryFailedBulkNumbers()">🔁 Retry Failed Only</button>
+                        <button type="button" class="bulk-mini-btn" onclick="copyBulkResultNumbers()">📋 Copy List</button>
+                        <button type="button" class="bulk-mini-btn" onclick="downloadBulkCsvReport()">📥 Download CSV Report</button>
+                    </div>
+
+                    <div id="bulk-result-list" class="bulk-result-list"></div>
+                </div>
+
+                <div id="bulk-status" style="margin-top: 0.9rem; padding: 0.9rem; border-radius: 8px; display: none; background: #f3f4f6;"></div>
             </div>
         </section>
 
@@ -2275,7 +2387,7 @@
         </div>
     </div>
 
-    <script src="app.js?v=81"></script>
+    <script src="app.js?v=82"></script>
     <script>
         if ('serviceWorker' in navigator) {
             window.addEventListener('load', () => {

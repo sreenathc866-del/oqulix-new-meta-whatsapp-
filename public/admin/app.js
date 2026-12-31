@@ -1685,7 +1685,397 @@ async function confirmDeleteMessage(forEveryone) {
     currentDeleteBtnElement = null;
 }
 
-// Bulk Send Feature
+// Bulk Send Feature (Batched Background Queue + Smart Formatter + AI File Extractor)
+let activeBulkJobId = null;
+let bulkPollTimer = null;
+let lastBulkJobSnapshot = null;
+let activeBulkResultTab = 'succeeded';
+let lastBulkParsedStats = { valid: [], duplicatesRemoved: 0, invalid: [] };
+
+const BULK_KNOWN_COUNTRY_CODES = [
+    '971', '974', '966', '968', '965', '973', '977', '975', '880', '94',
+    '91', '92', '44', '61', '64', '65', '60', '49', '33', '39', '34',
+    '31', '41', '46', '47', '45', '81', '82', '86', '62', '63', '66',
+    '84', '27', '20', '234', '254', '1'
+];
+
+function getSelectedBulkCountryCode() {
+    const sel = document.getElementById('bulk-default-cc');
+    if (!sel) return '91';
+    if (sel.value === 'CUSTOM') {
+        const custom = (document.getElementById('bulk-custom-cc')?.value || '').replace(/\D/g, '');
+        return custom || '91';
+    }
+    return sel.value.replace(/\D/g, '') || '91';
+}
+
+function onBulkCountryCodeChange() {
+    const sel = document.getElementById('bulk-default-cc');
+    const customInput = document.getElementById('bulk-custom-cc');
+    if (customInput && sel) {
+        customInput.style.display = sel.value === 'CUSTOM' ? 'inline-block' : 'none';
+        if (sel.value === 'CUSTOM') customInput.focus();
+    }
+    refreshBulkNumbersPreview();
+}
+
+function normalizeBulkPhoneClient(rawInput, defaultCountryCode = '91') {
+    const raw = String(rawInput ?? '').trim();
+    if (!raw) return { ok: false, phone: '', raw, reason: 'Empty' };
+
+    const stripped = raw.replace(/[\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF\u00A0]/g, '').trim();
+    const cleanDefaultCC = String(defaultCountryCode || '91').replace(/\D/g, '') || '91';
+    const hadExplicitPlus = stripped.startsWith('+');
+    const hadDoubleZero = /^00\d/.test(stripped.replace(/[\s\-().]/g, ''));
+
+    let digits = stripped.replace(/\D/g, '');
+    if (!digits) return { ok: false, phone: '', raw, reason: 'No digits' };
+    if (/^(\d)\1+$/.test(digits)) return { ok: false, phone: '', raw, reason: 'Invalid placeholder' };
+
+    if (hadDoubleZero && digits.startsWith('00')) {
+        digits = digits.slice(2);
+    }
+
+    if (hadExplicitPlus || hadDoubleZero) {
+        if (digits.startsWith(`${cleanDefaultCC}0`) && digits.length === cleanDefaultCC.length + 11) {
+            digits = cleanDefaultCC + digits.slice(cleanDefaultCC.length + 1);
+        }
+    } else {
+        if (digits.startsWith('0')) {
+            const noZero = digits.replace(/^0+/, '');
+            if (noZero.length >= 7 && noZero.length <= 12) digits = noZero;
+        }
+        if (digits.startsWith(`${cleanDefaultCC}0`) && digits.length === cleanDefaultCC.length + 11) {
+            digits = cleanDefaultCC + digits.slice(cleanDefaultCC.length + 1);
+        }
+        if (cleanDefaultCC === '91') {
+            if (digits.length === 10) {
+                digits = `91${digits}`;
+            } else if (digits.length >= 11 && digits.length <= 15 && !digits.startsWith('91')) {
+                const matchesKnown = BULK_KNOWN_COUNTRY_CODES.some(cc => digits.startsWith(cc) && (digits.length - cc.length) >= 7);
+                if (!matchesKnown && digits.length <= 10) digits = `91${digits}`;
+            }
+        } else {
+            const hasDefault = digits.startsWith(cleanDefaultCC) && digits.length >= cleanDefaultCC.length + 7;
+            const hasOther = BULK_KNOWN_COUNTRY_CODES.some(cc => digits.startsWith(cc) && digits.length >= cc.length + 8);
+            if (!hasDefault && !hasOther && digits.length >= 7 && digits.length <= 10) {
+                digits = `${cleanDefaultCC}${digits}`;
+            }
+        }
+    }
+
+    if (digits.length < 10) return { ok: false, phone: '', raw, reason: `Too short (${digits.length} digits)` };
+    if (digits.length > 15) return { ok: false, phone: '', raw, reason: `Too long (${digits.length} digits)` };
+    return { ok: true, phone: digits, raw };
+}
+
+function extractAndCleanBulkNumbersClient(rawText, defaultCountryCode = '91') {
+    const valid = [];
+    const seen = new Set();
+    const invalid = [];
+    let duplicatesRemoved = 0;
+
+    if (!rawText || !String(rawText).trim()) {
+        return { valid, duplicatesRemoved, invalid };
+    }
+
+    const text = String(rawText).replace(/[\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF\u00A0]/g, ' ');
+    const isVcard = /BEGIN:VCARD/i.test(text) && /TEL[;:]/i.test(text);
+    const candidates = [];
+
+    if (isVcard) {
+        text.split(/\r?\n/).forEach(line => {
+            const m = line.match(/^TEL[^:]*:(.+)$/i);
+            if (m && m[1]) candidates.push(m[1].trim());
+        });
+    } else {
+        const masked = text
+            .replace(/\b\d{4}[-/]\d{1,2}[-/]\d{1,2}\b/g, ' ')
+            .replace(/\b\d{1,2}[-/]\d{1,2}[-/]\d{2,4}\b/g, ' ')
+            .replace(/(?:₹|Rs\.?|INR|\$)\s*\d[\d,]*(?:\.\d+)?/gi, ' ');
+
+        const segments = masked.split(/[\r\n,;\t|]+/);
+        const phoneRegex = /(?:\+|00)?\d[\d\s().\-]{6,20}\d/g;
+
+        for (const seg of segments) {
+            const trimmed = seg.trim();
+            if (!trimmed) continue;
+
+            if (/^[+\d\s().\-]+$/.test(trimmed)) {
+                const plusCount = (trimmed.match(/\+/g) || []).length;
+                if (plusCount > 1) {
+                    trimmed.split(/(?=\+)/).map(p => p.trim()).filter(Boolean).forEach(p => candidates.push(p));
+                    continue;
+                }
+                const multiSpaceParts = trimmed.split(/\s{2,}/).filter(Boolean);
+                if (multiSpaceParts.length > 1) {
+                    multiSpaceParts.forEach(p => candidates.push(p.trim()));
+                } else {
+                    const spaceTokens = trimmed.split(/\s+/).filter(Boolean);
+                    if (spaceTokens.length > 1 && spaceTokens.every(t => t.replace(/\D/g, '').length >= 10)) {
+                        spaceTokens.forEach(t => candidates.push(t));
+                    } else {
+                        candidates.push(trimmed);
+                    }
+                }
+                continue;
+            }
+
+            const matches = trimmed.match(phoneRegex);
+            if (matches) matches.forEach(m => candidates.push(m.trim()));
+        }
+    }
+
+    for (const cand of candidates) {
+        const res = normalizeBulkPhoneClient(cand, defaultCountryCode);
+        if (res.ok) {
+            if (seen.has(res.phone)) duplicatesRemoved++;
+            else {
+                seen.add(res.phone);
+                valid.push(res.phone);
+            }
+        } else if (cand.replace(/\D/g, '').length >= 5) {
+            invalid.push({ raw: cand.slice(0, 60), reason: res.reason });
+        }
+    }
+
+    return { valid, duplicatesRemoved, invalid };
+}
+
+function refreshBulkNumbersPreview() {
+    const box = document.getElementById('bulk-numbers');
+    if (!box) return;
+    const cc = getSelectedBulkCountryCode();
+    const parsed = extractAndCleanBulkNumbersClient(box.value, cc);
+    lastBulkParsedStats = parsed;
+
+    const validEl = document.getElementById('bulk-count-valid');
+    const dupEl = document.getElementById('bulk-count-dup');
+    const dupPill = document.getElementById('bulk-pill-dup');
+    const invEl = document.getElementById('bulk-count-invalid');
+    const invPill = document.getElementById('bulk-pill-invalid');
+    const invBox = document.getElementById('bulk-invalid-preview');
+    const sendBtn = document.getElementById('bulk-send-btn');
+
+    if (validEl) validEl.innerText = String(parsed.valid.length);
+    if (dupEl) dupEl.innerText = String(parsed.duplicatesRemoved);
+    if (dupPill) dupPill.style.display = parsed.duplicatesRemoved > 0 ? 'inline-flex' : 'none';
+    if (invEl) invEl.innerText = String(parsed.invalid.length);
+    if (invPill) invPill.style.display = parsed.invalid.length > 0 ? 'inline-flex' : 'none';
+    if (invBox && parsed.invalid.length === 0) invBox.style.display = 'none';
+    if (invBox && parsed.invalid.length > 0) {
+        invBox.innerHTML = `<div style="font-weight:700;margin-bottom:4px;">Skipped invalid entries (${parsed.invalid.length}):</div>` +
+            parsed.invalid.slice(0, 30).map(it => `<div>• <code>${escapeHtmlSafe(it.raw)}</code> — ${escapeHtmlSafe(it.reason)}</div>`).join('') +
+            (parsed.invalid.length > 30 ? `<div style="opacity:0.75;margin-top:3px;">...and ${parsed.invalid.length - 30} more</div>` : '');
+    }
+
+    if (sendBtn && !activeBulkJobId) {
+        sendBtn.innerText = parsed.valid.length > 0
+            ? `🚀 Send Broadcast (${parsed.valid.length} number${parsed.valid.length === 1 ? '' : 's'})`
+            : '🚀 Send Broadcast';
+    }
+}
+
+function toggleBulkInvalidList() {
+    const invBox = document.getElementById('bulk-invalid-preview');
+    if (!invBox) return;
+    invBox.style.display = invBox.style.display === 'none' ? 'block' : 'none';
+}
+
+function showBulkImportFeedback(msg, isError = false) {
+    const el = document.getElementById('bulk-import-feedback');
+    if (!el) return;
+    el.innerText = msg;
+    el.style.display = 'block';
+    el.style.background = isError ? 'rgba(239, 68, 68, 0.12)' : 'rgba(16, 185, 129, 0.12)';
+    el.style.color = isError ? '#dc2626' : '#047857';
+    el.style.borderColor = isError ? 'rgba(239, 68, 68, 0.35)' : 'rgba(16, 185, 129, 0.3)';
+}
+
+function setBulkNumbersFromList(numbersList, sourceLabel = '') {
+    const box = document.getElementById('bulk-numbers');
+    if (!box) return;
+    const append = document.getElementById('bulk-import-append')?.checked !== false;
+    const cc = getSelectedBulkCountryCode();
+    const existing = append ? extractAndCleanBulkNumbersClient(box.value, cc).valid : [];
+    const merged = [...existing, ...numbersList];
+    const finalParsed = extractAndCleanBulkNumbersClient(merged.join('\n'), cc);
+    box.value = finalParsed.valid.join('\n');
+    refreshBulkNumbersPreview();
+    if (sourceLabel) {
+        showBulkImportFeedback(
+            `✅ ${sourceLabel}: ${finalParsed.valid.length} ready number(s)` +
+            (finalParsed.duplicatesRemoved > 0 ? ` (${finalParsed.duplicatesRemoved} duplicates removed)` : '')
+        );
+    }
+}
+
+function applyBulkNumbersClean() {
+    const box = document.getElementById('bulk-numbers');
+    if (!box) return;
+    const cc = getSelectedBulkCountryCode();
+    const parsed = extractAndCleanBulkNumbersClient(box.value, cc);
+    if (parsed.valid.length === 0) {
+        showBulkImportFeedback('⚠️ No valid phone numbers found to format.', true);
+        return;
+    }
+    box.value = parsed.valid.join('\n');
+    refreshBulkNumbersPreview();
+    showBulkImportFeedback(
+        `✅ Formatted ${parsed.valid.length} clean number(s) (+${cc} default)` +
+        (parsed.duplicatesRemoved > 0 ? `, removed ${parsed.duplicatesRemoved} duplicate(s)` : '') +
+        (parsed.invalid.length > 0 ? `, skipped ${parsed.invalid.length} invalid` : '') + '.'
+    );
+}
+
+function clearBulkNumbersBox() {
+    const box = document.getElementById('bulk-numbers');
+    if (box) box.value = '';
+    const fb = document.getElementById('bulk-import-feedback');
+    if (fb) fb.style.display = 'none';
+    refreshBulkNumbersPreview();
+}
+
+function loadCrmLeadsIntoBulk(filterType) {
+    if (!filterType) return;
+    const leads = Array.isArray(allLeadsCache) ? allLeadsCache : [];
+    let filtered = leads.filter(l => !isLeadSpam(l) && l.phone_number);
+    if (filterType === 'HIGH') {
+        filtered = filtered.filter(l => getLeadScore(l) >= 75);
+    } else if (filterType === 'DISTRIBUTOR') {
+        filtered = filtered.filter(l => getEffectiveLeadType(l) === 'DISTRIBUTOR');
+    } else if (filterType === 'CLIENT') {
+        filtered = filtered.filter(l => getEffectiveLeadType(l) === 'CLIENT');
+    }
+    const phones = filtered.map(l => l.phone_number).filter(Boolean);
+    if (phones.length === 0) {
+        showBulkImportFeedback(`⚠️ No CRM leads found matching "${filterType}".`, true);
+        return;
+    }
+    setBulkNumbersFromList(phones, `Loaded ${phones.length} CRM lead(s)`);
+}
+
+async function handleBulkContactsFileImport(event) {
+    const file = event?.target?.files?.[0];
+    if (!file) return;
+    event.target.value = '';
+
+    const cc = getSelectedBulkCountryCode();
+    const nameLower = String(file.name || '').toLowerCase();
+    const btn = document.getElementById('bulk-file-import-btn');
+    const origBtnText = btn ? btn.innerText : '';
+    if (btn) { btn.disabled = true; btn.innerText = '⏳ Reading file...'; }
+
+    try {
+        // 1. Excel files (.xlsx / .xls) — instant local parsing via SheetJS (supports thousands of rows!)
+        if (/\.(xlsx|xls)$/i.test(nameLower) && typeof XLSX !== 'undefined') {
+            const buf = await file.arrayBuffer();
+            const wb = XLSX.read(new Uint8Array(buf), { type: 'array' });
+            const rawValues = [];
+            wb.SheetNames.forEach(sheetName => {
+                const sheet = wb.Sheets[sheetName];
+                const rows = XLSX.utils.sheet_to_json(sheet, { header: 1, raw: false });
+                rows.forEach(row => {
+                    if (Array.isArray(row)) {
+                        row.forEach(cell => {
+                            if (cell !== null && cell !== undefined && String(cell).trim()) {
+                                rawValues.push(String(cell).trim());
+                            }
+                        });
+                    }
+                });
+            });
+            const parsed = extractAndCleanBulkNumbersClient(rawValues.join('\n'), cc);
+            if (parsed.valid.length === 0) {
+                showBulkImportFeedback(`⚠️ No phone numbers found in ${file.name}.`, true);
+            } else {
+                setBulkNumbersFromList(parsed.valid, `Imported from ${file.name}`);
+            }
+            return;
+        }
+
+        // 2. Plain text / CSV / TSV / VCF — instant local parsing
+        if (/\.(csv|tsv|txt|vcf)$/i.test(nameLower)) {
+            const txt = await file.text();
+            const parsed = extractAndCleanBulkNumbersClient(txt, cc);
+            if (parsed.valid.length === 0) {
+                showBulkImportFeedback(`⚠️ No valid phone numbers found in ${file.name}.`, true);
+            } else {
+                setBulkNumbersFromList(parsed.valid, `Imported from ${file.name}`);
+            }
+            return;
+        }
+
+        // 3. PDF / Photos / Screenshots / Other docs -> Gemini AI Extractor endpoint
+        if (btn) btn.innerText = '✨ AI Extracting...';
+        showBulkImportFeedback(`✨ Analyzing "${file.name}" with Gemini AI to extract phone numbers...`);
+        const formData = new FormData();
+        formData.append('file', file);
+        formData.append('defaultCountryCode', cc);
+
+        const res = await fetch('/api/admin/bulk-extract-numbers', {
+            method: 'POST',
+            body: formData
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.success) {
+            throw new Error(data.error || 'AI extraction failed.');
+        }
+        if (!Array.isArray(data.valid) || data.valid.length === 0) {
+            showBulkImportFeedback(`⚠️ AI could not find any phone numbers inside ${file.name}.`, true);
+        } else {
+            setBulkNumbersFromList(data.valid, `✨ AI extracted from ${file.name}`);
+        }
+    } catch (err) {
+        console.error('File import error:', err);
+        showBulkImportFeedback(`❌ Failed to import ${file.name}: ${err.message}`, true);
+    } finally {
+        if (btn) { btn.disabled = false; btn.innerText = origBtnText || '📂 Upload File (Excel / CSV / PDF / Photo)'; }
+    }
+}
+
+async function extractBulkNumbersWithAI() {
+    const box = document.getElementById('bulk-numbers');
+    const rawText = (box?.value || '').trim();
+    if (!rawText) {
+        showBulkImportFeedback('⚠️ Paste messy text or contact notes in the box first, then click AI Extract.', true);
+        return;
+    }
+
+    const cc = getSelectedBulkCountryCode();
+    const btn = document.getElementById('bulk-ai-extract-btn');
+    const origText = btn ? btn.innerText : '✨ AI Extract Text';
+    if (btn) { btn.disabled = true; btn.innerText = '⏳ Extracting...'; }
+    showBulkImportFeedback('✨ Using Gemini AI to extract only valid phone numbers from your text...');
+
+    try {
+        const res = await fetch('/api/admin/bulk-extract-numbers', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ text: rawText, defaultCountryCode: cc })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.success) {
+            throw new Error(data.error || 'AI extraction failed.');
+        }
+        if (!Array.isArray(data.valid) || data.valid.length === 0) {
+            showBulkImportFeedback('⚠️ AI did not find any valid phone numbers in that text.', true);
+            return;
+        }
+        if (box) box.value = data.valid.join('\n');
+        refreshBulkNumbersPreview();
+        showBulkImportFeedback(
+            `✨ AI extracted ${data.valid.length} clean phone number(s)` +
+            (data.duplicatesRemoved > 0 ? ` (${data.duplicatesRemoved} duplicate(s) removed)` : '') +
+            (data.note ? ` — ${data.note}` : '.')
+        );
+    } catch (err) {
+        showBulkImportFeedback(`❌ AI extract error: ${err.message}`, true);
+    } finally {
+        if (btn) { btn.disabled = false; btn.innerText = origText; }
+    }
+}
+
 function toggleBulkPanel() {
     const bulkPanel = document.getElementById('bulk-panel');
     if (bulkPanel && bulkPanel.style.display === 'flex') {
@@ -1697,6 +2087,8 @@ function toggleBulkPanel() {
 
 function showBulkPanel() {
     switchMainPanel('bulk');
+    refreshBulkNumbersPreview();
+    restoreActiveBulkJobIfAny();
 }
 
 function hideBulkPanel() {
@@ -1707,6 +2099,234 @@ function hideBulkPanel() {
     }
 }
 
+function switchBulkResultTab(tab) {
+    activeBulkResultTab = tab === 'failed' ? 'failed' : 'succeeded';
+    document.getElementById('bulk-tab-succeeded')?.classList.toggle('active', activeBulkResultTab === 'succeeded');
+    document.getElementById('bulk-tab-failed')?.classList.toggle('active', activeBulkResultTab === 'failed');
+    renderBulkResultList(lastBulkJobSnapshot);
+}
+
+function renderBulkResultList(job) {
+    const listEl = document.getElementById('bulk-result-list');
+    const retryBtn = document.getElementById('bulk-retry-failed-btn');
+    if (!listEl || !job) return;
+
+    const succeeded = Array.isArray(job.succeeded) ? job.succeeded : [];
+    const failed = Array.isArray(job.failed) ? job.failed : [];
+
+    if (retryBtn) {
+        retryBtn.style.display = (failed.length > 0 && job.status !== 'running') ? 'inline-block' : 'none';
+    }
+
+    if (activeBulkResultTab === 'failed') {
+        if (failed.length === 0) {
+            listEl.innerHTML = `<div style="text-align:center; padding: 14px; font-size: 0.8rem; color: var(--text-secondary);">🎉 No failed numbers!</div>`;
+            return;
+        }
+        listEl.innerHTML = failed.map((item, idx) => `
+            <div class="bulk-result-row is-fail">
+                <div style="display:flex; justify-content:space-between; width:100%; align-items:center;">
+                    <span class="bulk-result-phone">${idx + 1}. +${escapeHtmlSafe(item.phone)}</span>
+                    <span style="font-size:0.7rem; color:#dc2626; font-weight:700;">❌ Failed${item.attempts > 1 ? ` (${item.attempts} tries)` : ''}</span>
+                </div>
+                <div class="bulk-result-err">${escapeHtmlSafe(item.error || 'Unknown Meta error')}</div>
+            </div>
+        `).join('');
+    } else {
+        if (succeeded.length === 0) {
+            listEl.innerHTML = `<div style="text-align:center; padding: 14px; font-size: 0.8rem; color: var(--text-secondary);">${job.status === 'running' ? 'Sending first batch...' : 'No successful deliveries in this run.'}</div>`;
+            return;
+        }
+        listEl.innerHTML = succeeded.map((item, idx) => {
+            const tStr = item.sentAt ? new Date(item.sentAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : '';
+            return `
+                <div class="bulk-result-row is-ok">
+                    <span class="bulk-result-phone">${idx + 1}. +${escapeHtmlSafe(item.phone)}</span>
+                    <span style="font-size:0.72rem; color:#059669; font-weight:700;">✅ Sent ${escapeHtmlSafe(tStr)}</span>
+                </div>
+            `;
+        }).join('');
+    }
+}
+
+function renderBulkJobProgress(job) {
+    if (!job) return;
+    lastBulkJobSnapshot = job;
+
+    const card = document.getElementById('bulk-progress-card');
+    const titleEl = document.getElementById('bulk-progress-title');
+    const pctEl = document.getElementById('bulk-progress-pct');
+    const barEl = document.getElementById('bulk-progress-bar');
+    const metaEl = document.getElementById('bulk-progress-meta');
+    const okStat = document.getElementById('bulk-stat-ok');
+    const failStat = document.getElementById('bulk-stat-fail');
+    const remStat = document.getElementById('bulk-stat-rem');
+    const okTabCount = document.getElementById('bulk-tab-ok-count');
+    const failTabCount = document.getElementById('bulk-tab-fail-count');
+    const sendBtn = document.getElementById('bulk-send-btn');
+    const cancelBtn = document.getElementById('bulk-cancel-btn');
+
+    if (card) card.style.display = 'block';
+    if (pctEl) pctEl.innerText = `${job.percent || 0}%`;
+    if (barEl) barEl.style.width = `${job.percent || 0}%`;
+    if (okStat) okStat.innerText = String(job.successCount || 0);
+    if (failStat) failStat.innerText = String(job.failCount || 0);
+    if (remStat) remStat.innerText = String(job.remaining || 0);
+    if (okTabCount) okTabCount.innerText = String(job.successCount || 0);
+    if (failTabCount) failTabCount.innerText = String(job.failCount || 0);
+
+    if (titleEl) {
+        if (job.status === 'running') {
+            titleEl.innerText = `🚀 Sending "${job.templateName}" (${job.processed} / ${job.total})...`;
+            titleEl.style.color = 'var(--text-primary)';
+        } else if (job.status === 'completed') {
+            titleEl.innerText = job.failCount === 0
+                ? `✅ Broadcast Completed — All ${job.successCount} Sent!`
+                : `✅ Broadcast Completed — ${job.successCount} Sent, ${job.failCount} Failed`;
+            titleEl.style.color = job.failCount === 0 ? '#059669' : '#d97706';
+        } else if (job.status === 'cancelled') {
+            titleEl.innerText = `⏹ Broadcast Stopped — ${job.successCount} Sent, ${job.failCount} Failed`;
+            titleEl.style.color = '#d97706';
+        } else {
+            titleEl.innerText = `❌ Broadcast Error: ${job.lastError || 'Server error'}`;
+            titleEl.style.color = '#dc2626';
+        }
+    }
+
+    if (metaEl) {
+        const extras = [];
+        extras.push(`Processed ${job.processed} of ${job.total}`);
+        if (job.duplicatesRemoved > 0) extras.push(`${job.duplicatesRemoved} duplicate(s) skipped`);
+        if (job.alertNotified) extras.push('Alert sent to +91 94976 94866');
+        metaEl.innerText = extras.join(' • ');
+    }
+
+    const isRunning = job.status === 'running';
+    if (sendBtn) {
+        sendBtn.disabled = isRunning;
+        sendBtn.innerText = isRunning
+            ? `Sending (${job.processed}/${job.total})...`
+            : `🚀 Send Broadcast (${lastBulkParsedStats.valid.length || job.total} numbers)`;
+    }
+    if (cancelBtn) {
+        cancelBtn.style.display = isRunning ? 'inline-block' : 'none';
+    }
+
+    // Auto-switch to Failed tab if completed with failures and 0 successes so error reason is immediately visible
+    if (!isRunning && job.successCount === 0 && job.failCount > 0) {
+        activeBulkResultTab = 'failed';
+        document.getElementById('bulk-tab-succeeded')?.classList.remove('active');
+        document.getElementById('bulk-tab-failed')?.classList.add('active');
+    }
+
+    renderBulkResultList(job);
+}
+
+async function pollBulkBroadcastJob(jobId) {
+    if (!jobId) return;
+    if (bulkPollTimer) {
+        clearTimeout(bulkPollTimer);
+        bulkPollTimer = null;
+    }
+
+    try {
+        const res = await fetch(`/api/admin/bulk-send/status/${encodeURIComponent(jobId)}`);
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.success || !data.job) {
+            if (res.status === 404) {
+                activeBulkJobId = null;
+                try { sessionStorage.removeItem('activeBulkJobId'); } catch (_) {}
+                const sendBtn = document.getElementById('bulk-send-btn');
+                const cancelBtn = document.getElementById('bulk-cancel-btn');
+                if (sendBtn) sendBtn.disabled = false;
+                if (cancelBtn) cancelBtn.style.display = 'none';
+            }
+            return;
+        }
+
+        renderBulkJobProgress(data.job);
+
+        if (data.job.status === 'running') {
+            bulkPollTimer = setTimeout(() => pollBulkBroadcastJob(jobId), 1000);
+        } else {
+            activeBulkJobId = null;
+            try { sessionStorage.removeItem('activeBulkJobId'); } catch (_) {}
+            refreshBulkNumbersPreview();
+            fetchLeads(true);
+        }
+    } catch (err) {
+        // Temporary network hiccup during polling — keep retrying without losing job state
+        if (activeBulkJobId === jobId) {
+            bulkPollTimer = setTimeout(() => pollBulkBroadcastJob(jobId), 2000);
+        }
+    }
+}
+
+async function restoreActiveBulkJobIfAny() {
+    if (activeBulkJobId) return;
+    let savedJobId = '';
+    try { savedJobId = sessionStorage.getItem('activeBulkJobId') || ''; } catch (_) {}
+    if (savedJobId) {
+        activeBulkJobId = savedJobId;
+        pollBulkBroadcastJob(savedJobId);
+    }
+}
+
+async function cancelActiveBulkBroadcast() {
+    if (!activeBulkJobId) return;
+    const cancelBtn = document.getElementById('bulk-cancel-btn');
+    if (cancelBtn) { cancelBtn.disabled = true; cancelBtn.innerText = 'Stopping...'; }
+    try {
+        await fetch(`/api/admin/bulk-send/cancel/${encodeURIComponent(activeBulkJobId)}`, { method: 'POST' });
+    } catch (_) {} finally {
+        if (cancelBtn) { cancelBtn.disabled = false; cancelBtn.innerText = '⏹ Stop'; }
+    }
+}
+
+function retryFailedBulkNumbers() {
+    if (!lastBulkJobSnapshot || !Array.isArray(lastBulkJobSnapshot.failed) || lastBulkJobSnapshot.failed.length === 0) return;
+    const failedPhones = lastBulkJobSnapshot.failed.map(f => f.phone).filter(p => p && p !== 'unknown');
+    if (failedPhones.length === 0) return;
+    const box = document.getElementById('bulk-numbers');
+    if (box) box.value = failedPhones.join('\n');
+    refreshBulkNumbersPreview();
+    showBulkImportFeedback(`🔁 Loaded ${failedPhones.length} failed number(s) into the box. Click Send Broadcast to retry them.`);
+    box?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+}
+
+async function copyBulkResultNumbers() {
+    if (!lastBulkJobSnapshot) return;
+    const arr = activeBulkResultTab === 'failed'
+        ? (lastBulkJobSnapshot.failed || []).map(f => `${f.phone}\t${f.error || ''}`)
+        : (lastBulkJobSnapshot.succeeded || []).map(s => s.phone);
+    if (arr.length === 0) return alert('Nothing to copy in this tab.');
+    try {
+        await navigator.clipboard.writeText(arr.join('\n'));
+        alert(`Copied ${arr.length} ${activeBulkResultTab === 'failed' ? 'failed' : 'successful'} number(s)!`);
+    } catch (_) {
+        alert('Could not copy to clipboard automatically.');
+    }
+}
+
+function downloadBulkCsvReport() {
+    if (!lastBulkJobSnapshot) return;
+    const rows = [['Phone Number', 'Status', 'Details / Error', 'Time']];
+    (lastBulkJobSnapshot.succeeded || []).forEach(s => {
+        rows.push([`+${s.phone}`, 'SUCCESS', s.wamid || 'Sent', s.sentAt || '']);
+    });
+    (lastBulkJobSnapshot.failed || []).forEach(f => {
+        rows.push([`+${f.phone}`, 'FAILED', f.error || 'Error', f.failedAt || '']);
+    });
+    const csv = rows.map(r => r.map(v => `"${String(v || '').replace(/"/g, '""')}"`).join(',')).join('\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `broadcast-${lastBulkJobSnapshot.templateName || 'report'}-${Date.now()}.csv`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
 async function sendBulkBroadcast() {
     const templateName = document.getElementById('bulk-template').value.trim();
     const language = document.getElementById('bulk-language').value.trim() || 'en';
@@ -1715,63 +2335,64 @@ async function sendBulkBroadcast() {
     const variables = document.getElementById('bulk-variables')?.value.trim();
     const messageText = document.getElementById('bulk-message-text')?.value.trim();
     const numbersRaw = document.getElementById('bulk-numbers').value;
-    
-    if (!templateName) return alert("Please enter the template name.");
-    if (!numbersRaw) return alert("Please enter at least one phone number.");
+    const defaultCountryCode = getSelectedBulkCountryCode();
 
-    const numbers = numbersRaw.split('\n')
-        .map(n => n.replace(/\D/g, ''))
-        .filter(n => n.length >= 10);
-        
-    if (numbers.length === 0) return alert("No valid phone numbers found.");
+    if (!templateName) return alert('Please enter the template name.');
+    if (!numbersRaw.trim()) return alert('Please enter or import at least one phone number.');
+
+    const parsed = extractAndCleanBulkNumbersClient(numbersRaw, defaultCountryCode);
+    if (parsed.valid.length === 0) {
+        return alert('No valid phone numbers found after cleaning. Check the country code and phone numbers.');
+    }
+
+    // Auto-update box with clean formatted numbers so user sees the exact numbers being sent
+    document.getElementById('bulk-numbers').value = parsed.valid.join('\n');
+    refreshBulkNumbersPreview();
 
     const btn = document.getElementById('bulk-send-btn');
     const statusDiv = document.getElementById('bulk-status');
     btn.disabled = true;
-    btn.innerText = "Sending... Please wait.";
-    statusDiv.style.display = 'none';
-    
+    btn.innerText = 'Starting background queue...';
+    if (statusDiv) statusDiv.style.display = 'none';
+
     try {
         const formData = new FormData();
         formData.append('templateName', templateName);
         formData.append('language', language);
-        formData.append('numbersRaw', JSON.stringify(numbers));
+        formData.append('defaultCountryCode', defaultCountryCode);
+        formData.append('numbersRaw', JSON.stringify(parsed.valid));
         if (imageUrl) formData.append('imageUrl', imageUrl);
         if (imageFile) formData.append('imageFile', imageFile);
         if (variables) formData.append('variables', variables);
         if (messageText) formData.append('messageText', messageText);
 
-        const res = await fetch('/api/admin/bulk-send', {
+        const res = await fetch('/api/admin/bulk-send/start', {
             method: 'POST',
             body: formData
         });
-        const data = await res.json();
-        
-        statusDiv.style.display = 'block';
-        if (data.success && data.successCount > 0) {
-            statusDiv.innerHTML = `✅ Successfully sent to <b>${data.successCount}</b> numbers.`;
-            if (data.failCount > 0) {
-                statusDiv.innerHTML += `<br>❌ Failed: <b>${data.failCount}</b>. Reason: ${data.lastError}`;
-            }
-            statusDiv.style.backgroundColor = '#d1fae5';
-            statusDiv.style.color = '#065f46';
-        } else if (data.success && data.failCount > 0) {
-            statusDiv.innerHTML = `❌ Failed to send to <b>${data.failCount}</b> numbers.<br>Reason from Meta: <b>${data.lastError}</b>`;
-            statusDiv.style.backgroundColor = '#fee2e2';
-            statusDiv.style.color = '#991b1b';
-        } else {
-            statusDiv.innerHTML = `❌ Error: ${data.error}`;
+        const data = await res.json().catch(() => ({}));
+
+        if (!res.ok || !data.success || !data.jobId) {
+            throw new Error(data.error || 'Failed to start bulk broadcast.');
+        }
+
+        activeBulkJobId = data.jobId;
+        activeBulkResultTab = 'succeeded';
+        document.getElementById('bulk-tab-succeeded')?.classList.add('active');
+        document.getElementById('bulk-tab-failed')?.classList.remove('active');
+        try { sessionStorage.setItem('activeBulkJobId', data.jobId); } catch (_) {}
+
+        renderBulkJobProgress(data.job);
+        pollBulkBroadcastJob(data.jobId);
+    } catch (err) {
+        btn.disabled = false;
+        refreshBulkNumbersPreview();
+        if (statusDiv) {
+            statusDiv.style.display = 'block';
+            statusDiv.innerHTML = `❌ Error: ${escapeHtmlSafe(err.message || 'Could not start broadcast.')}`;
             statusDiv.style.backgroundColor = '#fee2e2';
             statusDiv.style.color = '#991b1b';
         }
-    } catch (err) {
-        statusDiv.style.display = 'block';
-        statusDiv.innerHTML = `❌ Error sending broadcast.`;
-        statusDiv.style.backgroundColor = '#fee2e2';
-        statusDiv.style.color = '#991b1b';
-    } finally {
-        btn.disabled = false;
-        btn.innerText = "🚀 Send Broadcast";
     }
 }
 
@@ -8360,6 +8981,20 @@ window.closeInsightsModal = closeInsightsModal;
 window.viewCampaignInsights = viewCampaignInsights;
 window.toggleAi = toggleAi;
 window.toggleBulkPanel = toggleBulkPanel;
+window.onBulkCountryCodeChange = onBulkCountryCodeChange;
+window.refreshBulkNumbersPreview = refreshBulkNumbersPreview;
+window.toggleBulkInvalidList = toggleBulkInvalidList;
+window.applyBulkNumbersClean = applyBulkNumbersClean;
+window.clearBulkNumbersBox = clearBulkNumbersBox;
+window.loadCrmLeadsIntoBulk = loadCrmLeadsIntoBulk;
+window.handleBulkContactsFileImport = handleBulkContactsFileImport;
+window.extractBulkNumbersWithAI = extractBulkNumbersWithAI;
+window.switchBulkResultTab = switchBulkResultTab;
+window.cancelActiveBulkBroadcast = cancelActiveBulkBroadcast;
+window.retryFailedBulkNumbers = retryFailedBulkNumbers;
+window.copyBulkResultNumbers = copyBulkResultNumbers;
+window.downloadBulkCsvReport = downloadBulkCsvReport;
+window.sendBulkBroadcast = sendBulkBroadcast;
 window.toggleDarkMode = toggleDarkMode;
 
 let appBrandName = 'WhatsApp CRM';

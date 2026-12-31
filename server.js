@@ -17,6 +17,7 @@ const axios = require('axios');
 const crypto = require('crypto');
 const alertNotifier = require('./src/services/alert-notifier');
 const aiProfilesService = require('./src/services/ai-profiles');
+const bulkBroadcast = require('./src/services/bulk-broadcast');
 
 // ============================================
 // One-Way Cryptographic PIN Authentication (with Firebase Persistence & OTP Reset)
@@ -231,8 +232,8 @@ const server = http.createServer(app);
 // WebSocket server for browser voice endpoints
 const wssBrowser = new WebSocket.Server({ noServer: true });
 
-app.use(express.json());
-app.use(express.urlencoded({ extended: true })); // Plivo sends webhook data as URL encoded form data
+app.use(express.json({ limit: '10mb' }));
+app.use(express.urlencoded({ extended: true, limit: '10mb' })); // Plivo sends webhook data as URL encoded form data
 
 // Keep .env synced on every request and detect public base URL dynamically (no hardcoded domain)
 app.use((req, res, next) => {
@@ -1317,155 +1318,132 @@ app.post('/api/admin/leads/:id/resume', async (req, res) => {
 
 const FormData = require('form-data');
 
+// AI & File Phone Number Extractor for Bulk Broadcast (PDF, Image/Screenshot, CSV, VCF, TXT, messy text)
+app.post('/api/admin/bulk-extract-numbers', upload.single('file'), async (req, res) => {
+  try {
+    const defaultCountryCode = String(req.body?.defaultCountryCode || '91').replace(/\D/g, '') || '91';
+    const text = String(req.body?.text || '');
+    const file = req.file || null;
+
+    if (!file && !text.trim()) {
+      return res.status(400).json({ error: 'Please upload a file or paste text to extract phone numbers.' });
+    }
+
+    const result = await bulkBroadcast.extractPhoneNumbersWithAI({
+      text,
+      fileBuffer: file ? file.buffer : null,
+      mimeType: file ? file.mimetype : '',
+      filename: file ? file.originalname : '',
+      defaultCountryCode
+    });
+
+    res.json({ success: true, ...result });
+  } catch (error) {
+    console.error('[Bulk Extract] Error:', error.message);
+    res.status(500).json({ error: error.message || 'Failed to extract numbers from file/text.' });
+  }
+});
+
+// Start a non-blocking background batched Bulk Broadcast job (never times out after 50 numbers)
+app.post('/api/admin/bulk-send/start', upload.single('imageFile'), async (req, res) => {
+  try {
+    const {
+      templateName,
+      language,
+      imageUrl,
+      numbersRaw,
+      variables,
+      messageText,
+      defaultCountryCode
+    } = req.body || {};
+
+    const started = await bulkBroadcast.startBroadcastJob({
+      templateName,
+      language: language || 'en',
+      imageUrl: imageUrl || '',
+      imageBuffer: req.file ? req.file.buffer : null,
+      imageFilename: req.file ? req.file.originalname : '',
+      imageMimeType: req.file ? req.file.mimetype : '',
+      variables: variables || '',
+      messageText: messageText || '',
+      numbersRaw: numbersRaw || '',
+      defaultCountryCode: defaultCountryCode || '91'
+    });
+
+    res.json({
+      success: true,
+      jobId: started.jobId,
+      job: started.snapshot
+    });
+  } catch (error) {
+    console.error('[Bulk Send Start] Error:', error.message);
+    res.status(400).json({ error: error.message || 'Failed to start bulk broadcast.' });
+  }
+});
+
+// Live status & separate succeeded/failed lists for a Bulk Broadcast job
+app.get('/api/admin/bulk-send/status/:jobId', (req, res) => {
+  const job = bulkBroadcast.getBroadcastJobStatus(req.params.jobId);
+  if (!job) {
+    return res.status(404).json({ error: 'Broadcast job not found (server may have restarted).' });
+  }
+  res.json({ success: true, job });
+});
+
+// Stop / cancel a running Bulk Broadcast job cleanly
+app.post('/api/admin/bulk-send/cancel/:jobId', (req, res) => {
+  const job = bulkBroadcast.cancelBroadcastJob(req.params.jobId);
+  if (!job) {
+    return res.status(404).json({ error: 'Broadcast job not found.' });
+  }
+  res.json({ success: true, job });
+});
+
+// Recent Bulk Broadcast jobs (used to reconnect if user refreshes mid-send)
+app.get('/api/admin/bulk-send/jobs', (req, res) => {
+  res.json({ success: true, jobs: bulkBroadcast.listRecentBroadcastJobs() });
+});
+
+// Legacy synchronous endpoint preserved for backward compatibility (uses the new fault-tolerant engine)
 app.post('/api/admin/bulk-send', upload.single('imageFile'), async (req, res) => {
   try {
-    const { templateName, language, imageUrl, numbersRaw, variables, messageText } = req.body;
-    let numbers;
-    try {
-      numbers = JSON.parse(numbersRaw);
-    } catch(e) {
-      numbers = numbersRaw.split(',').map(n => n.trim());
-    }
+    const {
+      templateName,
+      language,
+      imageUrl,
+      numbersRaw,
+      variables,
+      messageText,
+      defaultCountryCode
+    } = req.body || {};
 
-    if (!templateName || !numbers || !Array.isArray(numbers)) {
-      return res.status(400).json({ error: 'Missing required fields' });
-    }
+    const started = await bulkBroadcast.startBroadcastJob({
+      templateName,
+      language: language || 'en',
+      imageUrl: imageUrl || '',
+      imageBuffer: req.file ? req.file.buffer : null,
+      imageFilename: req.file ? req.file.originalname : '',
+      imageMimeType: req.file ? req.file.mimetype : '',
+      variables: variables || '',
+      messageText: messageText || '',
+      numbersRaw: numbersRaw || '',
+      defaultCountryCode: defaultCountryCode || '91'
+    });
 
-    const { token: WHATSAPP_TOKEN, phoneId: WHATSAPP_PHONE_ID, graphBaseUrl } = getWhatsAppConfig();
-    if (!WHATSAPP_TOKEN || !WHATSAPP_PHONE_ID) {
-      return res.status(400).json({ error: 'WhatsApp Cloud API credentials missing in .env.' });
-    }
-    
-    let mediaId = null;
+    await started._donePromise;
+    const finalJob = bulkBroadcast.getBroadcastJobStatus(started.jobId);
 
-    if (req.file) {
-      const form = new FormData();
-      form.append('file', req.file.buffer, {
-        filename: req.file.originalname,
-        contentType: req.file.mimetype,
-      });
-      form.append('messaging_product', 'whatsapp');
-      form.append('type', req.file.mimetype);
-
-      try {
-        const mediaRes = await axios.post(
-          `${graphBaseUrl}/${WHATSAPP_PHONE_ID}/media`,
-          form,
-          { headers: { ...form.getHeaders(), Authorization: `Bearer ${WHATSAPP_TOKEN}` } }
-        );
-        mediaId = mediaRes.data.id;
-      } catch (err) {
-        console.error('Failed to upload media to Meta:', err.response?.data || err.message);
-        return res.status(400).json({ error: 'Failed to upload image to Meta: ' + (err.response?.data?.error?.message || err.message) });
-      }
-    }
-
-    let successCount = 0;
-    let failCount = 0;
-    let lastError = "";
-
-    for (const num of numbers) {
-      try {
-        const payload = {
-          messaging_product: "whatsapp",
-          to: num,
-          type: "template",
-          template: {
-            name: templateName,
-            language: { code: language || 'en' }
-          }
-        };
-
-        if (mediaId) {
-          payload.template.components = [
-            {
-              type: "header",
-              parameters: [{ type: "image", image: { id: mediaId } }]
-            }
-          ];
-        } else if (imageUrl) {
-          payload.template.components = [
-            {
-              type: "header",
-              parameters: [{ type: "image", image: { link: imageUrl } }]
-            }
-          ];
-        }
-        
-        if (variables) {
-          if (!payload.template.components) {
-            payload.template.components = [];
-          }
-          const bodyParams = variables.split(',').map(v => ({
-            type: "text",
-            text: v.trim()
-          }));
-          payload.template.components.push({
-            type: "body",
-            parameters: bodyParams
-          });
-        }
-        
-        const response = await axios.post(
-          `${graphBaseUrl}/${WHATSAPP_PHONE_ID}/messages`,
-          payload,
-          { headers: { 'Authorization': `Bearer ${WHATSAPP_TOKEN}`, 'Content-Type': 'application/json' } }
-        );
-        successCount++;
-
-        // --- NEW: Automatically create lead and conversation on bulk send ---
-        try {
-          const wamid = response.data?.messages?.[0]?.id;
-          const leadQuery = await db.collection('leads').where('phone_number', '==', num).limit(1).get();
-          
-          let leadId;
-          if (leadQuery.empty) {
-            const newLeadRef = await db.collection('leads').add({
-              phone_number: num,
-              customer_name: 'Broadcast Recipient',
-              lead_status: 'BROADCAST',
-              has_received_broadcast: true,
-              created_at: new Date().toISOString(),
-              updated_at: new Date().toISOString()
-            });
-            leadId = newLeadRef.id;
-          } else {
-            const leadDoc = leadQuery.docs[0];
-            leadId = leadDoc.id;
-            // Update existing lead to mark them as a broadcast recipient
-            await leadDoc.ref.update({
-              has_received_broadcast: true,
-              updated_at: new Date().toISOString()
-            });
-          }
-
-          if (leadId) {
-            let msgText = messageText || `[Broadcast] Template: ${templateName}`;
-            if (!messageText && variables) msgText += ` | Variables: ${variables}`;
-             
-            await db.collection('conversations').add({
-              lead_id: leadId,
-              sender: 'ai', // 'ai' instead of 'admin' so it doesn't pause the AI logic
-              message: msgText,
-              wamid: wamid || null,
-              timestamp: new Date().toISOString()
-            });
-          }
-        } catch (dbErr) {
-          console.error("Failed to save broadcast to DB:", dbErr);
-        }
-        // -------------------------------------------------------------------
-      } catch (err) {
-        const metaError = err.response?.data?.error?.message || err.message;
-        console.error(`[Bulk Send] Failed for ${num}:`, metaError);
-        lastError = metaError;
-        failCount++;
-      }
-    }
-
-    res.json({ success: true, successCount, failCount, lastError });
+    res.json({
+      success: true,
+      jobId: started.jobId,
+      successCount: finalJob?.successCount || 0,
+      failCount: finalJob?.failCount || 0,
+      lastError: finalJob?.lastError || '',
+      succeeded: finalJob?.succeeded || [],
+      failed: finalJob?.failed || []
+    });
   } catch (error) {
-    res.status(500).json({ error: error.message });
+    res.status(400).json({ error: error.message || 'Failed to send bulk broadcast.' });
   }
 });
 
@@ -2302,7 +2280,7 @@ app.post('/api/test-voice', upload.single('audio'), async (req, res) => {
   }
 });
 
-// Express global unhandled route error handler -> auto-alerts Admin
+// Express global unhandled route error handler -> auto-alerts Admin (+ 919497694866 for Bulk Broadcast errors)
 app.use((err, req, res, next) => {
   console.error('[Server Unhandled Express Error]:', err);
   alertNotifier.sendSystemAlert({
@@ -2311,6 +2289,13 @@ app.use((err, req, res, next) => {
     message: err.message || String(err),
     details: err.stack ? String(err.stack).slice(0, 600) : ''
   }).catch(() => {});
+  if (String(req.originalUrl || '').includes('/api/admin/bulk')) {
+    bulkBroadcast.notifyBulkProblem({
+      title: `API Error on ${req.originalUrl}`,
+      message: err.message || String(err),
+      category: 'SERVER'
+    }).catch(() => {});
+  }
   res.status(500).json({ error: err.message || 'Internal Server Error' });
 });
 
@@ -2324,6 +2309,13 @@ process.on('unhandledRejection', (reason) => {
     message: msg,
     details: reason instanceof Error && reason.stack ? String(reason.stack).slice(0, 600) : ''
   }).catch(() => {});
+  if (bulkBroadcast.listRecentBroadcastJobs().some((j) => j.status === 'running')) {
+    bulkBroadcast.notifyBulkProblem({
+      title: 'Server Error While Bulk Broadcast Active',
+      message: msg,
+      category: 'SERVER'
+    }).catch(() => {});
+  }
 });
 
 process.on('uncaughtException', (err) => {
@@ -2334,6 +2326,13 @@ process.on('uncaughtException', (err) => {
     message: err.message || String(err),
     details: err.stack ? String(err.stack).slice(0, 600) : ''
   }).catch(() => {});
+  if (bulkBroadcast.listRecentBroadcastJobs().some((j) => j.status === 'running')) {
+    bulkBroadcast.notifyBulkProblem({
+      title: 'Server Crash While Bulk Broadcast Active',
+      message: err.message || String(err),
+      category: 'SERVER'
+    }).catch(() => {});
+  }
 });
 
 const PORT = process.env.PORT || 3000;
