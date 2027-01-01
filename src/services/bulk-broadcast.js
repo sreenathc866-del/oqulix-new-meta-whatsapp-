@@ -561,6 +561,10 @@ async function persistBroadcastLogToFirestore({ phone, wamid, templateName, vari
     const nowIso = new Date().toISOString();
     const leadQuery = await db.collection('leads').where('phone_number', '==', phone).limit(1).get();
 
+    let msgText = messageText || `[Broadcast] Template: ${templateName}`;
+    if (!messageText && variables) msgText += ` | Variables: ${variables}`;
+    const shortPreview = msgText.length > 60 ? `${msgText.slice(0, 60)}...` : msgText;
+
     let leadId;
     if (leadQuery.empty) {
       const newLeadRef = await db.collection('leads').add({
@@ -568,6 +572,8 @@ async function persistBroadcastLogToFirestore({ phone, wamid, templateName, vari
         customer_name: 'Broadcast Recipient',
         lead_status: 'BROADCAST',
         has_received_broadcast: true,
+        last_message: shortPreview,
+        last_message_sender: 'ai',
         created_at: nowIso,
         updated_at: nowIso
       });
@@ -575,15 +581,19 @@ async function persistBroadcastLogToFirestore({ phone, wamid, templateName, vari
     } else {
       const leadDoc = leadQuery.docs[0];
       leadId = leadDoc.id;
-      await leadDoc.ref.update({
+      const existing = leadDoc.data() || {};
+      const leadUpdate = {
         has_received_broadcast: true,
         updated_at: nowIso
-      });
+      };
+      if (!existing.last_message) {
+        leadUpdate.last_message = shortPreview;
+        leadUpdate.last_message_sender = 'ai';
+      }
+      await leadDoc.ref.update(leadUpdate);
     }
 
     if (leadId) {
-      let msgText = messageText || `[Broadcast] Template: ${templateName}`;
-      if (!messageText && variables) msgText += ` | Variables: ${variables}`;
       await db.collection('conversations').add({
         lead_id: leadId,
         sender: 'ai',
@@ -641,7 +651,8 @@ function formatJobSnapshot(job) {
     jobId: job.jobId,
     templateName: job.templateName,
     language: job.language,
-    status: job.status, // 'running' | 'completed' | 'cancelled' | 'error'
+    status: job.status, // 'scheduled' | 'running' | 'completed' | 'cancelled' | 'error'
+    scheduledAt: job.scheduledAt || null,
     total: job.total,
     processed,
     remaining,
@@ -678,6 +689,7 @@ async function startBroadcastJob({
   messageText = '',
   numbersRaw = '',
   defaultCountryCode = '91',
+  scheduledAt = '',
   concurrency = DEFAULT_CONCURRENCY,
   batchDelayMs = DEFAULT_BATCH_DELAY_MS,
   // Injectable hooks for automated unit/load testing without touching live Meta API
@@ -727,11 +739,27 @@ async function startBroadcastJob({
   const jobId = `bulk_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
   const nowIso = new Date().toISOString();
 
+  let scheduledIso = null;
+  let scheduleDelayMs = 0;
+  if (scheduledAt && String(scheduledAt).trim()) {
+    const parsedTime = new Date(scheduledAt);
+    if (isNaN(parsedTime.getTime())) {
+      throw new Error('Invalid schedule date/time.');
+    }
+    scheduleDelayMs = parsedTime.getTime() - Date.now();
+    if (scheduleDelayMs <= 5000) {
+      throw new Error('Scheduled time must be in the future.');
+    }
+    scheduledIso = parsedTime.toISOString();
+  }
+
   const job = {
     jobId,
     templateName: cleanTemplate,
     language: String(language || 'en').trim() || 'en',
-    status: 'running',
+    status: scheduledIso ? 'scheduled' : 'running',
+    scheduledAt: scheduledIso,
+    scheduleTimer: null,
     cancelRequested: false,
     total: cleaned.valid.length,
     numbers: cleaned.valid,
@@ -754,7 +782,7 @@ async function startBroadcastJob({
   pruneOldJobs();
 
   const sendFn = _sendFn || sendSingleTemplateToMeta;
-  const persistFn = _persistFn !== undefined ? _persistFn : persistBroadcastLogToFirestore;
+  const persistFn = typeof _persistFn === 'function' ? _persistFn : persistBroadcastLogToFirestore;
   const retryDelays = Array.isArray(_retryDelaysMs) ? _retryDelaysMs : [1500, 3500];
   const safeConcurrency = Math.max(1, Math.min(10, Number(concurrency) || DEFAULT_CONCURRENCY));
   const safeBatchDelay = Math.max(0, Number(batchDelayMs) || 0);
@@ -933,8 +961,26 @@ async function startBroadcastJob({
     }
   };
 
-  // Spawn background worker cleanly without blocking HTTP response
-  job.donePromise = runWorker();
+  // Spawn background worker immediately OR schedule for future time
+  if (scheduledIso && scheduleDelayMs > 0) {
+    let resolveDone;
+    job.donePromise = new Promise((res) => { resolveDone = res; });
+    job.scheduleTimer = setTimeout(() => {
+      job.scheduleTimer = null;
+      if (job.cancelRequested) {
+        job.status = 'cancelled';
+        job.finishedAt = new Date().toISOString();
+        job.updatedAt = job.finishedAt;
+        resolveDone();
+        return;
+      }
+      job.status = 'running';
+      job.updatedAt = new Date().toISOString();
+      runWorker().then(resolveDone, resolveDone);
+    }, scheduleDelayMs);
+  } else {
+    job.donePromise = runWorker();
+  }
 
   return {
     jobId: job.jobId,
@@ -951,7 +997,16 @@ function getBroadcastJobStatus(jobId) {
 function cancelBroadcastJob(jobId) {
   const job = broadcastJobs.get(String(jobId || ''));
   if (!job) return null;
-  if (job.status === 'running') {
+  if (job.status === 'scheduled') {
+    job.cancelRequested = true;
+    if (job.scheduleTimer) {
+      clearTimeout(job.scheduleTimer);
+      job.scheduleTimer = null;
+    }
+    job.status = 'cancelled';
+    job.finishedAt = new Date().toISOString();
+    job.updatedAt = job.finishedAt;
+  } else if (job.status === 'running') {
     job.cancelRequested = true;
     job.updatedAt = new Date().toISOString();
   }
@@ -974,6 +1029,37 @@ function listRecentBroadcastJobs() {
     }));
 }
 
+async function recoverBroadcastLogs({
+  numbersRaw = '',
+  templateName = 'newyear',
+  variables = '',
+  messageText = '',
+  defaultCountryCode = '91'
+}) {
+  const cleaned = extractAndCleanPhoneNumbers(numbersRaw, defaultCountryCode);
+  if (cleaned.valid.length === 0) {
+    throw new Error('No valid phone numbers found to recover.');
+  }
+  const cleanTemplate = String(templateName || 'newyear').trim() || 'newyear';
+  const results = await Promise.allSettled(
+    cleaned.valid.map((phone) =>
+      persistBroadcastLogToFirestore({
+        phone,
+        wamid: null,
+        templateName: cleanTemplate,
+        variables,
+        messageText
+      })
+    )
+  );
+  const loggedCount = results.filter((r) => r.status === 'fulfilled').length;
+  return {
+    total: cleaned.valid.length,
+    loggedCount,
+    duplicatesRemoved: cleaned.duplicatesRemoved
+  };
+}
+
 module.exports = {
   normalizeBulkPhone,
   extractAndCleanPhoneNumbers,
@@ -982,6 +1068,7 @@ module.exports = {
   getBroadcastJobStatus,
   cancelBroadcastJob,
   listRecentBroadcastJobs,
+  recoverBroadcastLogs,
   notifyBulkProblem,
   getBulkProblemAlertPhone
 };

@@ -14,7 +14,7 @@
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="default">
     <meta name="apple-mobile-web-app-title" content="WhatsApp CRM">
-    <link rel="stylesheet" href="style.css?v=48">
+    <link rel="stylesheet" href="style.css?v=54">
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
     <!-- Leaflet CSS & JS for Interactive Audience Radius Map -->
     <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="" />
@@ -265,6 +265,10 @@
                 </button>
                 <button id="filter-unread-btn" class="wa-filter-chip" onclick="setFilter('UNREAD')">Unread</button>
                 <button id="filter-high-btn" class="wa-filter-chip" onclick="setFilter('HIGH')">⭐ High (75+)</button>
+                <button id="filter-ads-btn" class="wa-filter-chip" onclick="setFilter('ADS')">
+                    📣 Ads
+                    <span id="ads-chats-badge" style="display: none; background: #4f46e5; color: white; font-size: 0.68rem; padding: 1px 6px; border-radius: 10px; font-weight: 700;">0</span>
+                </button>
                 <button id="filter-not-called-btn" class="wa-filter-chip" onclick="setFilter('NOT_CALLED')">Not Called</button>
                 <button id="filter-not-taken-btn" class="wa-filter-chip" onclick="setFilter('NOT_TAKEN')">Not Taken</button>
                 <button id="filter-spam-btn" class="wa-filter-chip" onclick="setFilter('SPAM')">🚫 Spam</button>
@@ -560,165 +564,287 @@
             </div>
         </section>
 
-        <!-- Bulk Send Panel -->
-        <section class="detail-panel" id="bulk-panel" style="display: none; padding: 1.25rem; background: var(--bg-primary); align-items: center; justify-content: flex-start; overflow-y: auto; height: 100%;">
-            <div class="bulk-inner" style="position: relative; width: 100%; max-width: 720px; background: var(--bg-surface); color: var(--text-primary); padding: 1.5rem; border-radius: 12px; border: 1px solid var(--border-color); box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08); margin-top: 0.75rem; margin-bottom: 2rem;">
-                <button type="button" onclick="hideBulkPanel()" class="panel-top-close-btn" title="Close Bulk Broadcast">✕</button>
-                <h2 style="margin-bottom: 0.35rem; padding-right: 2.2rem;">
-                    📣 Bulk Broadcast
-                </h2>
-                <p style="font-size: 0.8rem; color: var(--text-secondary); margin: 0 0 1.2rem 0;">
-                    High-speed background queue — handles 50 to 5,000+ numbers without stopping on errors, auto-fixes formats &amp; country codes, and alerts <strong>+91 94976 94866</strong> on server problems.
-                </p>
-
-                <div class="bulk-two-col">
-                    <div>
-                        <label style="display: block; margin-bottom: 0.4rem; font-weight: 600; font-size: 0.86rem;">Template Name</label>
-                        <input type="text" id="bulk-template" placeholder="e.g. newyear" style="width: 100%; padding: 9px 11px; border: 1px solid var(--border-color); border-radius: 8px; outline: none; font-size: 0.94rem; background: var(--bg-primary); color: var(--text-primary);">
-                        <small style="color: var(--text-secondary); font-size: 0.74rem;">Exact name of your approved Meta template.</small>
-                    </div>
-                    <div>
-                        <label style="display: block; margin-bottom: 0.4rem; font-weight: 600; font-size: 0.86rem;">Language Code</label>
-                        <input type="text" id="bulk-language" value="en" style="width: 100%; padding: 9px 11px; border: 1px solid var(--border-color); border-radius: 8px; outline: none; font-size: 0.94rem; background: var(--bg-primary); color: var(--text-primary);">
-                        <small style="color: var(--text-secondary); font-size: 0.74rem;">Use <code>en</code> for English (or <code>en_US</code>).</small>
+        <!-- Bulk Send Panel (Redesigned Mobile-First Composer + Live Preview) -->
+        <section class="detail-panel bulk-panel-shell" id="bulk-panel" style="display: none;">
+            <div class="bulk-topbar">
+                <div class="bulk-topbar-left">
+                    <button type="button" class="bulk-back-btn" onclick="hideBulkPanel()" title="Back">
+                        <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2.2" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" d="M10.5 19.5L3 12m0 0l7.5-7.5M3 12h18" /></svg>
+                    </button>
+                    <div class="bulk-topbar-title">
+                        <h2>Bulk Broadcast</h2>
+                        <span class="bulk-topbar-sub">Auto-format · AI import · Safe background queue</span>
                     </div>
                 </div>
-
-                <div style="margin-bottom: 1rem;">
-                    <label style="display: block; margin-bottom: 0.4rem; font-weight: 600; font-size: 0.86rem;">Header Image (Optional — Required if Template Has Image Header)</label>
-                    <input type="text" id="bulk-image-url" placeholder="Paste public image URL here..." style="width: 100%; padding: 9px 11px; border: 1px solid var(--border-color); border-radius: 8px; outline: none; font-size: 0.9rem; margin-bottom: 0.45rem; background: var(--bg-primary); color: var(--text-primary);">
-                    <div style="display: flex; align-items: center; gap: 8px;">
-                        <span style="font-size: 0.74rem; font-weight: 700; color: var(--text-secondary);">OR</span>
-                        <input type="file" id="bulk-image-file" accept="image/jpeg, image/png" style="flex: 1; padding: 7px 10px; border: 1px solid var(--border-color); border-radius: 8px; background: var(--bg-primary); color: var(--text-primary); font-size: 0.84rem;">
-                    </div>
-                    <small style="color: var(--text-secondary); display: block; margin-top: 0.35rem; font-size: 0.74rem;">Uploaded once to Meta and reused for all recipients.</small>
+                <div class="bulk-topbar-right">
+                    <span class="bulk-ready-chip" id="bulk-header-ready-chip">0 ready</span>
+                    <button type="button" onclick="hideBulkPanel()" class="bulk-close-btn" title="Close Bulk Broadcast">
+                        <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2.2" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" /></svg>
+                    </button>
                 </div>
+            </div>
 
-                <div class="bulk-two-col">
-                    <div>
-                        <label style="display: block; margin-bottom: 0.4rem; font-weight: 600; font-size: 0.86rem;">Template Variables (Optional)</label>
-                        <input type="text" id="bulk-variables" placeholder="Leave blank if no {{1}}" style="width: 100%; padding: 9px 11px; border: 1px solid var(--border-color); border-radius: 8px; outline: none; font-size: 0.9rem; background: var(--bg-primary); color: var(--text-primary);">
-                        <small style="color: var(--text-secondary); font-size: 0.74rem;">Comma-separated values for {{1}}, {{2}}.</small>
-                    </div>
-                    <div>
-                        <label style="display: block; margin-bottom: 0.4rem; font-weight: 600; font-size: 0.86rem;">Message Preview / Chat Log</label>
-                        <input type="text" id="bulk-message-text" placeholder="Optional text saved to chat log..." style="width: 100%; padding: 9px 11px; border: 1px solid var(--border-color); border-radius: 8px; outline: none; font-size: 0.9rem; background: var(--bg-primary); color: var(--text-primary);">
-                        <small style="color: var(--text-secondary); font-size: 0.74rem;">Shown inside the CRM chat bubble.</small>
-                    </div>
-                </div>
+            <div class="bulk-scroll-area">
+                <div class="bulk-layout">
+                    <!-- LEFT COLUMN: Composer Cards -->
+                    <div class="bulk-main-col">
+                        <!-- Card 1: Template & Media -->
+                        <div class="bulk-card">
+                            <div class="bulk-card-head bulk-card-head-split">
+                                <div class="bulk-card-head-main">
+                                    <span class="bulk-step-num">1</span>
+                                    <div>
+                                        <h3>Template &amp; Media</h3>
+                                        <p>Pick an approved Meta template or create a new one</p>
+                                    </div>
+                                </div>
+                                <button type="button" class="bulk-new-tpl-btn" onclick="openWaTemplateModal()">+ New Meta Template</button>
+                            </div>
 
-                <!-- Smart Recipients, Country Code & AI File Importer -->
-                <div class="bulk-recipients-card">
-                    <div class="bulk-recipients-head">
-                        <label style="font-weight: 700; font-size: 0.9rem; margin: 0;">📱 Recipients &amp; Smart Number Formatter</label>
-                        <div class="bulk-cc-wrap">
-                            <label for="bulk-default-cc" style="font-size: 0.75rem; font-weight: 600; color: var(--text-secondary);">Default Country:</label>
-                            <select id="bulk-default-cc" onchange="onBulkCountryCodeChange()" class="bulk-cc-select">
-                                <option value="91" selected>🇮🇳 +91 (India)</option>
-                                <option value="971">🇦🇪 +971 (UAE)</option>
-                                <option value="974">🇶🇦 +974 (Qatar)</option>
-                                <option value="966">🇸🇦 +966 (Saudi)</option>
-                                <option value="968">🇴🇲 +968 (Oman)</option>
-                                <option value="44">🇬🇧 +44 (UK)</option>
-                                <option value="1">🇺🇸 +1 (US/CA)</option>
-                                <option value="CUSTOM">🌐 Custom...</option>
-                            </select>
-                            <input type="text" id="bulk-custom-cc" placeholder="e.g. 65" oninput="refreshBulkNumbersPreview()" style="display: none; width: 64px; padding: 5px 7px; border: 1px solid var(--border-color); border-radius: 6px; font-size: 0.78rem; background: var(--bg-primary); color: var(--text-primary);">
+                            <!-- Approved Meta Template Picker -->
+                            <div class="bulk-tpl-picker-row">
+                                <select id="bulk-template-select" class="bulk-input bulk-tpl-select" onchange="onBulkTemplateSelect(this.value)" aria-label="Choose Meta template">
+                                    <option value="">Choose an approved Meta template…</option>
+                                </select>
+                                <button type="button" class="bulk-tpl-refresh-btn" onclick="loadBulkTemplates(true)" title="Sync templates from Meta">
+                                    <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" d="M16.023 9.348h4.992v-.001M2.985 19.644v-4.992m0 0h4.992m-4.993 0l3.181 3.183a8.25 8.25 0 0013.803-3.7M4.031 9.865a8.25 8.25 0 0113.803-3.7l3.181 3.182m0-4.991v4.99" /></svg>
+                                </button>
+                            </div>
+                            <div id="bulk-tpl-selected-info" class="bulk-tpl-selected-info" style="display: none;"></div>
+
+                            <div class="bulk-two-col">
+                                <div class="bulk-field">
+                                    <label for="bulk-template">Template Name</label>
+                                    <input type="text" id="bulk-template" class="bulk-input" placeholder="e.g. newyear" oninput="updateBulkLivePreview()">
+                                </div>
+                                <div class="bulk-field bulk-lang-field">
+                                    <label for="bulk-language">Language</label>
+                                    <input type="text" id="bulk-language" class="bulk-input" value="en" placeholder="en">
+                                </div>
+                            </div>
+
+                            <div class="bulk-field">
+                                <label>Header Image <span class="bulk-opt">(Optional · Required for image templates)</span></label>
+                                <div class="bulk-media-drop" id="bulk-media-drop">
+                                    <input type="file" id="bulk-image-file" accept="image/jpeg, image/png" onchange="handleBulkHeaderImageChange(event)">
+                                    <div id="bulk-media-empty" class="bulk-media-empty" onclick="document.getElementById('bulk-image-file').click()">
+                                        <span class="bulk-media-icon">
+                                            <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.8" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" d="M2.25 15.75l5.159-5.159a2.25 2.25 0 013.182 0l5.159 5.159m-1.5-1.5l1.409-1.409a2.25 2.25 0 013.182 0l2.909 2.909m-18 3.75h16.5a1.5 1.5 0 001.5-1.5V6a1.5 1.5 0 00-1.5-1.5H3.75A1.5 1.5 0 002.25 6v12a1.5 1.5 0 001.5 1.5zm10.5-11.25h.008v.008h-.008V8.25zm.375 0a.375.375 0 11-.75 0 .375.375 0 01.75 0z" /></svg>
+                                        </span>
+                                        <span class="bulk-media-copy">
+                                            <strong>Tap to upload JPG / PNG</strong>
+                                            <small>Uploaded once to Meta &amp; reused for all recipients</small>
+                                        </span>
+                                    </div>
+                                    <div id="bulk-media-preview-row" class="bulk-media-preview-row" style="display: none;">
+                                        <img id="bulk-media-thumb" src="" alt="Header preview">
+                                        <div class="bulk-media-meta">
+                                            <strong id="bulk-media-filename">Header image</strong>
+                                            <small>Ready to send with template</small>
+                                        </div>
+                                        <button type="button" class="bulk-media-remove" onclick="clearBulkHeaderImage()" title="Remove image">Remove</button>
+                                    </div>
+                                </div>
+                                <input type="text" id="bulk-image-url" class="bulk-input bulk-input-subtle" placeholder="Or paste a public image URL (https://...)" oninput="handleBulkHeaderUrlInput(this.value)">
+                            </div>
+
+                            <div class="bulk-field">
+                                <label for="bulk-variables">Template Variables <span class="bulk-opt">(Optional)</span></label>
+                                <input type="text" id="bulk-variables" class="bulk-input" placeholder="Comma-separated for {{1}}, {{2}} — leave blank if none" oninput="updateBulkLivePreview()">
+                            </div>
+
+                            <div class="bulk-field" style="margin-bottom: 0;">
+                                <label for="bulk-message-text">Message Text for Chat Log <span class="bulk-opt">(Optional)</span></label>
+                                <textarea id="bulk-message-text" class="bulk-textarea bulk-textarea-sm" rows="3" placeholder="Paste the exact template message so it appears cleanly inside your CRM chat bubbles..." oninput="updateBulkLivePreview()"></textarea>
+                            </div>
+                        </div>
+
+                        <!-- Card 2: Recipients & Smart Import -->
+                        <div class="bulk-card">
+                            <div class="bulk-card-head bulk-card-head-split">
+                                <div class="bulk-card-head-main">
+                                    <span class="bulk-step-num">2</span>
+                                    <div>
+                                        <h3>Recipients</h3>
+                                        <p>Paste messy lists or import any file</p>
+                                    </div>
+                                </div>
+                                <div class="bulk-cc-wrap">
+                                    <select id="bulk-default-cc" onchange="onBulkCountryCodeChange()" class="bulk-cc-select" aria-label="Default country code">
+                                        <option value="91" selected>+91 India</option>
+                                        <option value="971">+971 UAE</option>
+                                        <option value="974">+974 Qatar</option>
+                                        <option value="966">+966 Saudi</option>
+                                        <option value="968">+968 Oman</option>
+                                        <option value="44">+44 UK</option>
+                                        <option value="1">+1 US/CA</option>
+                                        <option value="CUSTOM">Custom…</option>
+                                    </select>
+                                    <input type="text" id="bulk-custom-cc" class="bulk-cc-custom" placeholder="CC" oninput="refreshBulkNumbersPreview()" style="display: none;">
+                                </div>
+                            </div>
+
+                            <input type="file" id="bulk-import-file" accept=".xlsx,.xls,.csv,.tsv,.txt,.vcf,.pdf,image/*" style="display: none;" onchange="handleBulkContactsFileImport(event)">
+
+                            <div class="bulk-tool-grid">
+                                <button type="button" id="bulk-file-import-btn" class="bulk-tool-btn is-primary" onclick="document.getElementById('bulk-import-file').click()" title="Upload Excel, CSV, VCF contacts, TXT, PDF, or Photo/Screenshot">
+                                    <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5m-13.5-9L12 3m0 0l4.5 4.5M12 3v13.5" /></svg>
+                                    <span>Upload File</span>
+                                </button>
+                                <button type="button" id="bulk-ai-extract-btn" class="bulk-tool-btn is-ai" onclick="extractBulkNumbersWithAI()" title="Use Gemini AI to pull clean phone numbers from messy pasted text">
+                                    <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" d="M9.813 15.904L9 18.75l-.813-2.846a4.5 4.5 0 00-3.09-3.09L2.25 12l2.846-.813a4.5 4.5 0 003.09-3.09L9 5.25l.813 2.846a4.5 4.5 0 003.09 3.09L15.75 12l-2.846.813a4.5 4.5 0 00-3.09 3.09z" /></svg>
+                                    <span>AI Extract</span>
+                                </button>
+                                <button type="button" class="bulk-tool-btn" onclick="applyBulkNumbersClean()" title="Auto-remove spaces, add country code, and remove duplicates">
+                                    <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" d="M9 12.75L11.25 15 15 9.75M21 12a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>
+                                    <span>Clean List</span>
+                                </button>
+                                <select id="bulk-crm-load-select" class="bulk-tool-select" onchange="loadCrmLeadsIntoBulk(this.value); this.value='';" aria-label="Load CRM Leads">
+                                    <option value="">CRM Leads…</option>
+                                    <option value="ALL">All CRM Leads</option>
+                                    <option value="HIGH">High Score (75+)</option>
+                                    <option value="DISTRIBUTOR">Distributors Only</option>
+                                    <option value="CLIENT">Clients Only</option>
+                                </select>
+                            </div>
+
+                            <div class="bulk-file-hint">Supports Excel (.xlsx/.xls), CSV, TXT, VCF Contacts, PDF &amp; Photos</div>
+
+                            <div id="bulk-import-feedback" class="bulk-import-feedback" style="display: none;"></div>
+
+                            <textarea id="bulk-numbers" class="bulk-textarea bulk-numbers-box" rows="6" oninput="refreshBulkNumbersPreview()" placeholder="Paste numbers in any format:&#10;94976 94866&#10;+91 98765-43210&#10;09123456789&#10;Dr. Arun - 9847012345"></textarea>
+
+                            <div id="bulk-preview-pills" class="bulk-preview-pills">
+                                <span class="bulk-pill is-valid">Ready: <strong id="bulk-count-valid">0</strong></span>
+                                <span class="bulk-pill is-dup" id="bulk-pill-dup" style="display: none;">Dupes: <strong id="bulk-count-dup">0</strong></span>
+                                <span class="bulk-pill is-invalid" id="bulk-pill-invalid" style="display: none; cursor: pointer;" onclick="toggleBulkInvalidList()" title="Click to inspect skipped entries">Invalid: <strong id="bulk-count-invalid">0</strong> ▾</span>
+                                <label class="bulk-append-toggle" title="Checked = add to existing numbers; Unchecked = replace list">
+                                    <input type="checkbox" id="bulk-import-append" checked>
+                                    <span>Append</span>
+                                </label>
+                            </div>
+
+                            <div class="bulk-secondary-row">
+                                <button type="button" id="bulk-recover-btn" onclick="recoverAlreadySentBroadcast()" class="bulk-link-btn" title="Log numbers you already sent into Broadcasts tab without re-sending">Log already sent (no send)</button>
+                                <button type="button" onclick="clearBulkNumbersBox()" class="bulk-clear-link">Clear list</button>
+                            </div>
+
+                            <div id="bulk-invalid-preview" class="bulk-invalid-preview" style="display: none;"></div>
+                        </div>
+
+                        <!-- Card 3: Delivery Timing -->
+                        <div class="bulk-card">
+                            <div class="bulk-card-head">
+                                <span class="bulk-step-num">3</span>
+                                <div>
+                                    <h3>Delivery Timing</h3>
+                                    <p>Send right now or schedule for later</p>
+                                </div>
+                            </div>
+
+                            <div class="bulk-segmented" role="tablist" aria-label="Delivery timing">
+                                <button type="button" id="bulk-mode-now" class="bulk-seg-btn active" onclick="setBulkSendMode('now')">Send Now</button>
+                                <button type="button" id="bulk-mode-schedule" class="bulk-seg-btn" onclick="setBulkSendMode('schedule')">Schedule Time</button>
+                            </div>
+
+                            <div id="bulk-schedule-wrap" class="bulk-schedule-wrap" style="display: none;">
+                                <div class="bulk-preset-row">
+                                    <button type="button" class="bulk-preset-chip" onclick="applyBulkSchedulePreset('15m')">In 15 min</button>
+                                    <button type="button" class="bulk-preset-chip" onclick="applyBulkSchedulePreset('1h')">In 1 hour</button>
+                                    <button type="button" class="bulk-preset-chip" onclick="applyBulkSchedulePreset('3h')">In 3 hours</button>
+                                    <button type="button" class="bulk-preset-chip" onclick="applyBulkSchedulePreset('tomorrow9')">Tomorrow 9 AM</button>
+                                </div>
+                                <div class="bulk-schedule-input-row">
+                                    <input type="datetime-local" id="bulk-schedule-datetime" class="bulk-input" onchange="updateBulkScheduleLabel()">
+                                    <button type="button" class="bulk-mini-btn" onclick="setBulkSendMode('now')">Reset</button>
+                                </div>
+                            </div>
+
+                            <div class="bulk-alert-note">
+                                Server or Meta errors automatically notify <strong>+91 94976 94866</strong> on WhatsApp. Failed numbers are skipped so the rest continue sending.
+                            </div>
                         </div>
                     </div>
 
-                    <!-- File Upload + AI Extract + CRM Load Toolbar -->
-                    <div class="bulk-import-toolbar">
-                        <input type="file" id="bulk-import-file" accept=".xlsx,.xls,.csv,.tsv,.txt,.vcf,.pdf,image/*" style="display: none;" onchange="handleBulkContactsFileImport(event)">
-                        <button type="button" id="bulk-file-import-btn" class="bulk-tool-btn is-primary" onclick="document.getElementById('bulk-import-file').click()" title="Upload Excel, CSV, VCF contacts, TXT, PDF, or Photo/Screenshot">
-                            📂 Upload File (Excel / CSV / PDF / Photo)
-                        </button>
-                        <button type="button" id="bulk-ai-extract-btn" class="bulk-tool-btn is-ai" onclick="extractBulkNumbersWithAI()" title="Use Gemini AI to pull clean phone numbers from messy pasted text">
-                            ✨ AI Extract Text
-                        </button>
-                        <button type="button" class="bulk-tool-btn" onclick="applyBulkNumbersClean()" title="Auto-remove spaces, add country code, and remove duplicates">
-                            🧹 Clean &amp; Format
-                        </button>
-                        <select id="bulk-crm-load-select" class="bulk-tool-select" onchange="loadCrmLeadsIntoBulk(this.value); this.value='';">
-                            <option value="">📋 Load CRM Leads...</option>
-                            <option value="ALL">All CRM Leads</option>
-                            <option value="HIGH">High Score (75+)</option>
-                            <option value="DISTRIBUTOR">🤝 Distributors Only</option>
-                            <option value="CLIENT">🏥 Clients Only</option>
-                        </select>
-                        <label class="bulk-append-toggle" title="Checked = add to existing numbers; Unchecked = replace list">
-                            <input type="checkbox" id="bulk-import-append" checked>
-                            <span>Append</span>
-                        </label>
-                    </div>
-
-                    <div id="bulk-import-feedback" class="bulk-import-feedback" style="display: none;"></div>
-
-                    <textarea id="bulk-numbers" rows="7" oninput="refreshBulkNumbersPreview()" placeholder="Paste numbers in ANY format — spaces, dashes, missing country code, commas, or mixed text like:&#10;94976 94866&#10;+91 98765-43210&#10;09123456789&#10;Dr. Arun - 9847012345" style="width: 100%; padding: 10px 12px; border: 1px solid var(--border-color); border-radius: 8px; outline: none; resize: vertical; font-size: 0.92rem; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; background: var(--bg-primary); color: var(--text-primary);"></textarea>
-
-                    <!-- Live Clean Summary Pills -->
-                    <div id="bulk-preview-pills" class="bulk-preview-pills">
-                        <span class="bulk-pill is-valid">✅ Ready: <strong id="bulk-count-valid">0</strong></span>
-                        <span class="bulk-pill is-dup" id="bulk-pill-dup" style="display: none;">🔁 Duplicates removed: <strong id="bulk-count-dup">0</strong></span>
-                        <span class="bulk-pill is-invalid" id="bulk-pill-invalid" style="display: none; cursor: pointer;" onclick="toggleBulkInvalidList()" title="Click to inspect skipped entries">⚠️ Invalid skipped: <strong id="bulk-count-invalid">0</strong> ▾</span>
-                        <button type="button" onclick="clearBulkNumbersBox()" class="bulk-clear-link">Clear</button>
-                    </div>
-                    <div id="bulk-invalid-preview" class="bulk-invalid-preview" style="display: none;"></div>
-                </div>
-
-                <!-- Send & Stop Action Buttons -->
-                <div class="bulk-action-row">
-                    <button id="bulk-send-btn" class="primary-btn" onclick="sendBulkBroadcast()" style="flex: 1; background-color: #10b981; font-size: 1rem; padding: 12px 16px; font-weight: 700;">🚀 Send Broadcast</button>
-                    <button id="bulk-cancel-btn" type="button" onclick="cancelActiveBulkBroadcast()" style="display: none; background-color: #ef4444; color: #ffffff; border: none; border-radius: 8px; padding: 12px 16px; font-size: 0.92rem; font-weight: 700; cursor: pointer;">⏹ Stop</button>
-                </div>
-
-                <!-- Live Progress & Separate Successful / Failed Results -->
-                <div id="bulk-progress-card" class="bulk-progress-card" style="display: none;">
-                    <div class="bulk-progress-header">
-                        <div id="bulk-progress-title" style="font-weight: 800; font-size: 0.92rem;">🚀 Broadcast in Progress...</div>
-                        <div id="bulk-progress-pct" style="font-weight: 800; font-size: 0.88rem; color: #059669;">0%</div>
-                    </div>
-                    <div class="bulk-progress-track">
-                        <div id="bulk-progress-bar" class="bulk-progress-fill" style="width: 0%;"></div>
-                    </div>
-                    <div id="bulk-progress-meta" style="font-size: 0.76rem; color: var(--text-secondary); margin-top: 6px;"></div>
-
-                    <!-- 3 Stat Tiles -->
-                    <div class="bulk-stats-grid">
-                        <div class="bulk-stat-tile is-ok" onclick="switchBulkResultTab('succeeded')">
-                            <div class="bulk-stat-label">✅ Successful</div>
-                            <div class="bulk-stat-value" id="bulk-stat-ok">0</div>
+                    <!-- RIGHT COLUMN: Sticky Live Preview & Delivery Report -->
+                    <div class="bulk-side-col">
+                        <!-- Live WhatsApp Preview -->
+                        <div class="bulk-card bulk-preview-card">
+                            <div class="bulk-preview-top">
+                                <h3>WhatsApp Preview</h3>
+                                <span id="bulk-preview-tpl-tag" class="bulk-tpl-tag">newyear</span>
+                            </div>
+                            <div class="bulk-wa-stage">
+                                <div class="bulk-wa-bubble">
+                                    <div id="bulk-wa-prev-img-wrap" class="bulk-wa-prev-img-wrap" style="display: none;">
+                                        <img id="bulk-wa-prev-img" src="" alt="Broadcast preview">
+                                    </div>
+                                    <div id="bulk-wa-prev-body" class="bulk-wa-prev-body">Paste your message text to preview it here, or send directly using your approved Meta template.</div>
+                                    <div class="bulk-wa-prev-time">
+                                        <span id="bulk-wa-prev-time-text">Now</span>
+                                        <span class="bulk-wa-ticks">✓✓</span>
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="bulk-preview-foot">
+                                <span>Recipients: <strong id="bulk-prev-count">0</strong></span>
+                                <span id="bulk-prev-timing">Sending immediately</span>
+                            </div>
                         </div>
-                        <div class="bulk-stat-tile is-fail" onclick="switchBulkResultTab('failed')">
-                            <div class="bulk-stat-label">❌ Failed</div>
-                            <div class="bulk-stat-value" id="bulk-stat-fail">0</div>
+
+                        <!-- Live Progress & Separate Successful / Failed Results -->
+                        <div id="bulk-progress-card" class="bulk-card bulk-progress-card" style="display: none;">
+                            <div class="bulk-progress-header">
+                                <div id="bulk-progress-title" class="bulk-progress-title">Broadcast in Progress...</div>
+                                <div id="bulk-progress-pct" class="bulk-progress-pct">0%</div>
+                            </div>
+                            <div class="bulk-progress-track">
+                                <div id="bulk-progress-bar" class="bulk-progress-fill" style="width: 0%;"></div>
+                            </div>
+                            <div id="bulk-progress-meta" class="bulk-progress-meta"></div>
+
+                            <div class="bulk-stats-grid">
+                                <div class="bulk-stat-tile is-ok" onclick="switchBulkResultTab('succeeded')">
+                                    <div class="bulk-stat-label">Successful</div>
+                                    <div class="bulk-stat-value" id="bulk-stat-ok">0</div>
+                                </div>
+                                <div class="bulk-stat-tile is-fail" onclick="switchBulkResultTab('failed')">
+                                    <div class="bulk-stat-label">Failed</div>
+                                    <div class="bulk-stat-value" id="bulk-stat-fail">0</div>
+                                </div>
+                                <div class="bulk-stat-tile is-rem">
+                                    <div class="bulk-stat-label">Remaining</div>
+                                    <div class="bulk-stat-value" id="bulk-stat-rem">0</div>
+                                </div>
+                            </div>
+
+                            <div class="bulk-result-tabs">
+                                <button type="button" id="bulk-tab-succeeded" class="bulk-result-tab active" onclick="switchBulkResultTab('succeeded')">
+                                    Successful (<span id="bulk-tab-ok-count">0</span>)
+                                </button>
+                                <button type="button" id="bulk-tab-failed" class="bulk-result-tab" onclick="switchBulkResultTab('failed')">
+                                    Failed (<span id="bulk-tab-fail-count">0</span>)
+                                </button>
+                            </div>
+
+                            <div id="bulk-result-actions" class="bulk-result-actions">
+                                <button type="button" id="bulk-retry-failed-btn" class="bulk-mini-btn is-retry" style="display: none;" onclick="retryFailedBulkNumbers()">Retry Failed</button>
+                                <button type="button" class="bulk-mini-btn" onclick="copyBulkResultNumbers()">Copy List</button>
+                                <button type="button" class="bulk-mini-btn" onclick="downloadBulkCsvReport()">Export CSV</button>
+                            </div>
+
+                            <div id="bulk-result-list" class="bulk-result-list"></div>
                         </div>
-                        <div class="bulk-stat-tile is-rem">
-                            <div class="bulk-stat-label">⏳ Remaining</div>
-                            <div class="bulk-stat-value" id="bulk-stat-rem">0</div>
-                        </div>
-                    </div>
 
-                    <!-- Separate Successful & Failed Tabs -->
-                    <div class="bulk-result-tabs">
-                        <button type="button" id="bulk-tab-succeeded" class="bulk-result-tab active" onclick="switchBulkResultTab('succeeded')">
-                            ✅ Successful (<span id="bulk-tab-ok-count">0</span>)
-                        </button>
-                        <button type="button" id="bulk-tab-failed" class="bulk-result-tab" onclick="switchBulkResultTab('failed')">
-                            ❌ Failed (<span id="bulk-tab-fail-count">0</span>)
-                        </button>
+                        <div id="bulk-status" class="bulk-status-banner" style="display: none;"></div>
                     </div>
-
-                    <div id="bulk-result-actions" class="bulk-result-actions">
-                        <button type="button" id="bulk-retry-failed-btn" class="bulk-mini-btn is-retry" style="display: none;" onclick="retryFailedBulkNumbers()">🔁 Retry Failed Only</button>
-                        <button type="button" class="bulk-mini-btn" onclick="copyBulkResultNumbers()">📋 Copy List</button>
-                        <button type="button" class="bulk-mini-btn" onclick="downloadBulkCsvReport()">📥 Download CSV Report</button>
-                    </div>
-
-                    <div id="bulk-result-list" class="bulk-result-list"></div>
                 </div>
+            </div>
 
-                <div id="bulk-status" style="margin-top: 0.9rem; padding: 0.9rem; border-radius: 8px; display: none; background: #f3f4f6;"></div>
+            <!-- Sticky Action Bar (Thumb-Friendly on Mobile) -->
+            <div class="bulk-sticky-bar">
+                <button id="bulk-send-btn" class="bulk-send-btn" onclick="sendBulkBroadcast()">Send Broadcast</button>
+                <button id="bulk-cancel-btn" type="button" class="bulk-stop-btn" onclick="cancelActiveBulkBroadcast()" style="display: none;">Stop</button>
             </div>
         </section>
 
@@ -2387,7 +2513,271 @@
         </div>
     </div>
 
-    <script src="app.js?v=82"></script>
+    <!-- Create & Edit Meta WhatsApp Templates Modal (Exact Meta 2-Step Wizard) -->
+    <div id="wa-template-modal" class="modal-overlay" style="display: none; z-index: 100040;" onclick="if(event.target===this) closeWaTemplateModal()">
+        <div class="modal-content crm-sheet-modal wa-tpl-modal">
+            <!-- Modal Header + Meta-Style Step Progress -->
+            <div class="wa-tpl-modal-head">
+                <div class="wa-tpl-head-left">
+                    <h3 id="watpl-modal-title">Create Meta WhatsApp Template</h3>
+                    <div class="wa-tpl-stepper" aria-label="Template steps">
+                        <button type="button" id="watpl-step-ind-1" class="wa-tpl-step active" onclick="goWaTplStep(1)">
+                            <span class="wa-tpl-step-dot">1</span> Set up template
+                        </button>
+                        <span class="wa-tpl-step-sep">›</span>
+                        <button type="button" id="watpl-step-ind-2" class="wa-tpl-step" onclick="goWaTplStep(2)">
+                            <span class="wa-tpl-step-dot">2</span> Edit template
+                        </button>
+                        <span class="wa-tpl-step-sep">›</span>
+                        <span id="watpl-step-ind-3" class="wa-tpl-step is-static">
+                            <span class="wa-tpl-step-dot">3</span> Submit for Review
+                        </span>
+                    </div>
+                </div>
+                <button type="button" onclick="closeWaTemplateModal()" class="bulk-close-btn" style="display: inline-flex;" title="Close">
+                    <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2.2" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" /></svg>
+                </button>
+            </div>
+
+            <div class="crm-sheet-body wa-tpl-modal-body">
+                <div class="wa-tpl-layout">
+                    <!-- LEFT: STEP 1 OR STEP 2 -->
+                    <div class="wa-tpl-form-col">
+                        <!-- STEP 1: Set up template (Exact Meta style) -->
+                        <div id="watpl-step-1">
+                            <div class="wa-tpl-setup-card">
+                                <h4>Set up your template</h4>
+                                <p class="wa-tpl-setup-desc">Choose the category that best describes your message template. Then, select the type of message that you want to send.</p>
+
+                                <div class="wa-tpl-cat-tabs" role="tablist">
+                                    <button type="button" id="watpl-cat-MARKETING" class="wa-tpl-cat-tab active" onclick="selectWaTplCategory('MARKETING')">📣 Marketing</button>
+                                    <button type="button" id="watpl-cat-UTILITY" class="wa-tpl-cat-tab" onclick="selectWaTplCategory('UTILITY')">🔔 Utility</button>
+                                    <button type="button" id="watpl-cat-AUTHENTICATION" class="wa-tpl-cat-tab" onclick="selectWaTplCategory('AUTHENTICATION')">🔑 Authentication</button>
+                                </div>
+
+                                <div id="watpl-type-list" class="wa-tpl-type-list"></div>
+                            </div>
+
+                            <!-- Existing Meta Templates List (Use / Edit / Del) -->
+                            <div class="wa-tpl-existing">
+                                <div class="wa-tpl-existing-head">
+                                    <span>My Meta Templates (Edit, Use or Delete)</span>
+                                    <button type="button" class="bulk-mini-btn" onclick="loadBulkTemplates(true)">Refresh Status</button>
+                                </div>
+                                <div id="watpl-existing-list" class="wa-tpl-existing-list">
+                                    <div class="wa-tpl-hint">Loading templates from Meta…</div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- STEP 2: Edit template (Full Meta Editor + Instant Inline Validation) -->
+                        <div id="watpl-step-2" style="display: none;">
+                            <div id="watpl-edit-banner" class="wa-tpl-edit-banner" style="display: none;">
+                                Editing existing template <strong id="watpl-edit-name-label"></strong> — saving will resubmit changes to Meta for review.
+                            </div>
+
+                            <!-- Name & Language -->
+                            <div class="wa-tpl-editor-card">
+                                <div class="wa-tpl-two-col">
+                                    <div class="bulk-field" style="margin-bottom: 0;">
+                                        <div class="wa-tpl-label-row">
+                                            <label for="watpl-name">Name your template</label>
+                                            <span id="watpl-name-count" class="wa-tpl-count">0 / 512</span>
+                                        </div>
+                                        <input type="text" id="watpl-name" class="bulk-input" maxlength="512" placeholder="e.g. newyear_offer_2027" oninput="sanitizeWaTplNameInput(this); validateWaTplField('name');">
+                                        <div id="watpl-err-name" class="wa-tpl-field-err" style="display: none;"></div>
+                                        <small class="wa-tpl-hint">Lowercase letters, numbers &amp; underscores only</small>
+                                    </div>
+                                    <div class="bulk-field" style="margin-bottom: 0;">
+                                        <label for="watpl-language">Select language</label>
+                                        <select id="watpl-language" class="bulk-input" onchange="updateWaTplLivePreview()">
+                                            <option value="en" selected>English (en)</option>
+                                            <option value="en_US">English US (en_US)</option>
+                                            <option value="en_GB">English UK (en_GB)</option>
+                                            <option value="ml">Malayalam (ml)</option>
+                                            <option value="hi">Hindi (hi)</option>
+                                            <option value="ta">Tamil (ta)</option>
+                                            <option value="kn">Kannada (kn)</option>
+                                            <option value="te">Telugu (te)</option>
+                                            <option value="ar">Arabic (ar)</option>
+                                        </select>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <!-- Auth Notice (only for AUTHENTICATION category) -->
+                            <div id="watpl-auth-notice" class="wa-tpl-editor-card" style="display: none;">
+                                <h4 style="margin: 0 0 6px; font-size: 0.9rem;">One-Time Passcode (OTP) Template</h4>
+                                <p style="margin: 0; font-size: 0.78rem; color: var(--text-secondary); line-height: 1.45;">Meta uses a fixed secure verification message with a 10-minute expiry footer and a <strong>Copy code</strong> button automatically.</p>
+                            </div>
+
+                            <!-- Content Card (Header, Body, Variables, Footer) -->
+                            <div id="watpl-content-card" class="wa-tpl-editor-card">
+                                <div class="wa-tpl-editor-title">Content</div>
+
+                                <div class="bulk-field">
+                                    <label for="watpl-header-type">Media sample / Header <span class="bulk-opt">(Optional)</span></label>
+                                    <select id="watpl-header-type" class="bulk-input" onchange="onWaTplHeaderTypeChange(this.value)">
+                                        <option value="NONE" selected>None</option>
+                                        <option value="TEXT">Text (Short title)</option>
+                                        <option value="IMAGE">Image (JPG / PNG · max 5 MB)</option>
+                                        <option value="VIDEO">Video (MP4 · max 16 MB)</option>
+                                        <option value="DOCUMENT">Document (PDF · max 100 MB)</option>
+                                    </select>
+                                </div>
+
+                                <div id="watpl-header-text-wrap" class="bulk-field" style="display: none;">
+                                    <div class="wa-tpl-label-row">
+                                        <label for="watpl-header-text">Header text</label>
+                                        <span id="watpl-header-count" class="wa-tpl-count">0 / 60</span>
+                                    </div>
+                                    <input type="text" id="watpl-header-text" class="bulk-input" maxlength="80" placeholder="Add a short line of text to the header" oninput="validateWaTplField('headerText'); updateWaTplLivePreview();">
+                                    <div id="watpl-err-header" class="wa-tpl-field-err" style="display: none;"></div>
+                                </div>
+
+                                <div id="watpl-header-image-wrap" class="bulk-field" style="display: none;">
+                                    <label id="watpl-media-label" for="watpl-header-image">Sample Header File <span class="bulk-opt">(Required by Meta for review)</span></label>
+                                    <input type="file" id="watpl-header-image" class="bulk-input" accept="image/jpeg,image/png" onchange="handleWaTplHeaderImageChange(event)">
+                                    <div id="watpl-err-media" class="wa-tpl-field-err" style="display: none;"></div>
+                                    <small id="watpl-media-hint" class="wa-tpl-hint">JPG or PNG image, maximum 5 MB.</small>
+                                </div>
+
+                                <div class="bulk-field">
+                                    <div class="wa-tpl-label-row">
+                                        <label for="watpl-body">Body</label>
+                                        <span id="watpl-body-count" class="wa-tpl-count">0 / 1024</span>
+                                    </div>
+                                    <textarea id="watpl-body" class="bulk-textarea" rows="5" placeholder="Enter your message text in English…" oninput="updateWaTplCharCounts(); validateWaTplField('body'); renderWaTplVariableSamples(); updateWaTplLivePreview();"></textarea>
+                                    <div class="wa-tpl-format-bar">
+                                        <button type="button" class="wa-tpl-fmt-btn" onclick="wrapWaTplBodySelection('*','*')" title="Bold"><strong>B</strong></button>
+                                        <button type="button" class="wa-tpl-fmt-btn" onclick="wrapWaTplBodySelection('_','_')" title="Italic"><em>I</em></button>
+                                        <button type="button" class="wa-tpl-fmt-btn" onclick="wrapWaTplBodySelection('~','~')" title="Strikethrough"><del>S</del></button>
+                                        <button type="button" class="wa-tpl-fmt-btn wa-tpl-addvar-btn" onclick="insertWaTplVariable()">+ Add variable</button>
+                                    </div>
+                                    <div id="watpl-err-body" class="wa-tpl-field-err" style="display: none;"></div>
+                                </div>
+
+                                <!-- Dynamic Variable Sample Values -->
+                                <div id="watpl-vars-wrap" class="wa-tpl-vars-wrap" style="display: none;">
+                                    <div class="wa-tpl-vars-title">Sample values for variables <span class="bulk-opt">(Required by Meta review)</span></div>
+                                    <div id="watpl-vars-list"></div>
+                                </div>
+
+                                <div class="bulk-field" style="margin-bottom: 0;">
+                                    <div class="wa-tpl-label-row">
+                                        <label for="watpl-footer">Footer <span class="bulk-opt">(Optional)</span></label>
+                                        <span id="watpl-footer-count" class="wa-tpl-count">0 / 60</span>
+                                    </div>
+                                    <input type="text" id="watpl-footer" class="bulk-input" maxlength="80" placeholder="Add a short line of text to the bottom of your message" oninput="validateWaTplField('footer'); updateWaTplLivePreview();">
+                                    <div id="watpl-err-footer" class="wa-tpl-field-err" style="display: none;"></div>
+                                </div>
+                            </div>
+
+                            <!-- Sub-type Special Config (Flows / Carousel / Catalogue / Call Permission / Order) -->
+                            <div id="watpl-subtype-banner" class="wa-tpl-subtype-banner" style="display: none;"></div>
+
+                            <div id="watpl-flow-card" class="wa-tpl-editor-card" style="display: none;">
+                                <div class="wa-tpl-editor-title">WhatsApp Flow Settings</div>
+                                <div class="wa-tpl-two-col" style="margin-top: 8px;">
+                                    <div class="bulk-field" style="margin-bottom: 0;">
+                                        <label for="watpl-flow-id">Meta Flow ID</label>
+                                        <input type="text" id="watpl-flow-id" class="bulk-input" placeholder="e.g. 123456789012345" oninput="validateWaTplField('flow'); updateWaTplLivePreview();">
+                                        <div id="watpl-err-flow" class="wa-tpl-field-err" style="display: none;"></div>
+                                        <small class="wa-tpl-hint">Found in WhatsApp Manager → Account tools → Flows</small>
+                                    </div>
+                                    <div class="bulk-field" style="margin-bottom: 0;">
+                                        <label for="watpl-flow-btn-text">Flow Button Text</label>
+                                        <input type="text" id="watpl-flow-btn-text" class="bulk-input" maxlength="25" value="Open form" oninput="updateWaTplLivePreview()">
+                                    </div>
+                                </div>
+                            </div>
+
+                            <div id="watpl-carousel-card" class="wa-tpl-editor-card" style="display: none;">
+                                <div class="wa-tpl-existing-head">
+                                    <span>Carousel Media Cards (2 to 10)</span>
+                                    <button type="button" class="bulk-mini-btn" onclick="addWaTplCarouselCard()">+ Add Card</button>
+                                </div>
+                                <p class="wa-tpl-setup-desc" style="margin-bottom: 8px;">Each card shows an image, short description (max 160 chars), and an action button in a horizontally scrollable row.</p>
+                                <div id="watpl-carousel-list" class="wa-tpl-buttons-list"></div>
+                                <div id="watpl-err-carousel" class="wa-tpl-field-err" style="display: none;"></div>
+                            </div>
+
+                            <!-- Buttons Card (Matches Meta "+ Add button ▾") -->
+                            <div id="watpl-buttons-card" class="wa-tpl-editor-card">
+                                <div class="wa-tpl-editor-title">Buttons <span class="bulk-opt">(Optional · Up to 10)</span></div>
+                                <p class="wa-tpl-setup-desc" style="margin-bottom: 10px;">Create buttons that let customers respond to your message or take action.</p>
+
+                                <div id="watpl-buttons-list" class="wa-tpl-buttons-list"></div>
+
+                                <div class="wa-tpl-addbtn-wrap">
+                                    <button type="button" id="watpl-addbtn-toggle" class="wa-tpl-addbtn" onclick="toggleWaTplAddBtnMenu(event)">+ Add button ▾</button>
+                                    <div id="watpl-addbtn-menu" class="wa-tpl-addbtn-menu" style="display: none;">
+                                        <button type="button" onclick="addWaTplButton('QUICK_REPLY')">
+                                            <strong>Custom (Quick Reply)</strong>
+                                            <small>Let customers reply with 1 tap</small>
+                                        </button>
+                                        <button type="button" onclick="addWaTplButton('URL')">
+                                            <strong>Visit website</strong>
+                                            <small>Open a URL link (max 2)</small>
+                                        </button>
+                                        <button type="button" onclick="addWaTplButton('PHONE_NUMBER')">
+                                            <strong>Call phone number</strong>
+                                            <small>Dial your number (max 1)</small>
+                                        </button>
+                                        <button type="button" onclick="addWaTplButton('COPY_CODE')">
+                                            <strong>Copy offer code</strong>
+                                            <small>Copy a promo code (max 1)</small>
+                                        </button>
+                                    </div>
+                                </div>
+                                <div id="watpl-err-buttons" class="wa-tpl-field-err" style="display: none;"></div>
+                            </div>
+
+                            <div id="watpl-submit-status" class="bulk-import-feedback" style="display: none;"></div>
+                        </div>
+                    </div>
+
+                    <!-- RIGHT: Exact Meta-Style Integrated Template Preview -->
+                    <div class="wa-tpl-preview-col">
+                        <div class="wa-tpl-preview-title">Template preview</div>
+                        <div class="bulk-wa-stage wa-tpl-stage">
+                            <div id="watpl-prev-single-card" class="wa-meta-preview-card">
+                                <div id="watpl-prev-img-wrap" class="wa-meta-prev-media" style="display: none;">
+                                    <img id="watpl-prev-img" src="" alt="Template header preview">
+                                    <div id="watpl-prev-media-badge" class="wa-tpl-prev-media-badge" style="display: none;"></div>
+                                </div>
+                                <div id="watpl-prev-header-text" class="wa-tpl-prev-header-text" style="display: none;"></div>
+                                <div id="watpl-prev-body" class="wa-tpl-prev-body">Hey there! Check out our latest update.</div>
+                                <div class="wa-tpl-prev-meta-row">
+                                    <span id="watpl-prev-footer" class="wa-tpl-prev-footer" style="display: none;"></span>
+                                    <span id="watpl-prev-time" class="wa-tpl-prev-time">11:59</span>
+                                </div>
+                                <div id="watpl-prev-buttons-wrap" class="wa-meta-prev-actions" style="display: none;"></div>
+                            </div>
+                            <div id="watpl-prev-carousel-strip" class="wa-meta-carousel-strip" style="display: none;"></div>
+                        </div>
+                        <div id="watpl-setup-hints" class="wa-tpl-setup-hints">
+                            <div><strong>This template is good for</strong></div>
+                            <p id="watpl-good-for">Welcome messages, promotions, offers, coupons, newsletters, announcements</p>
+                            <div style="margin-top: 8px;"><strong>Template areas that you can customise</strong></div>
+                            <p id="watpl-custom-areas">Media, header, body, footer, button</p>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Modal Sticky Footer Bar (Matches Meta Discard / Previous / Next / Submit) -->
+            <div class="wa-tpl-modal-foot">
+                <button type="button" id="watpl-foot-left-btn" class="wa-tpl-foot-sec" onclick="onWaTplFooterLeft()">Discard</button>
+                <div class="wa-tpl-foot-right">
+                    <button type="button" id="watpl-next-btn" class="wa-tpl-foot-pri" onclick="goWaTplStep(2)">Next</button>
+                    <button type="button" id="watpl-submit-btn" class="wa-tpl-foot-pri is-green" style="display: none;" onclick="submitNewMetaTemplate()">Submit for Review</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script src="app.js?v=92"></script>
     <script>
         if ('serviceWorker' in navigator) {
             window.addEventListener('load', () => {

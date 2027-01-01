@@ -18,6 +18,7 @@ const crypto = require('crypto');
 const alertNotifier = require('./src/services/alert-notifier');
 const aiProfilesService = require('./src/services/ai-profiles');
 const bulkBroadcast = require('./src/services/bulk-broadcast');
+const metaTemplates = require('./src/services/meta-templates');
 
 // ============================================
 // One-Way Cryptographic PIN Authentication (with Firebase Persistence & OTP Reset)
@@ -1318,6 +1319,137 @@ app.post('/api/admin/leads/:id/resume', async (req, res) => {
 
 const FormData = require('form-data');
 
+// ============================================
+// Meta WhatsApp Message Templates API (List / Create directly in Meta / Delete)
+// ============================================
+app.get('/api/admin/whatsapp/templates', async (req, res) => {
+  try {
+    const templates = await metaTemplates.listMessageTemplates();
+    res.json({ success: true, templates });
+  } catch (error) {
+    console.error('[Meta Templates List] Error:', error.message);
+    res.status(500).json({ error: error.message || 'Failed to load Meta templates.' });
+  }
+});
+
+app.post('/api/admin/whatsapp/templates', upload.any(), async (req, res) => {
+  try {
+    const {
+      name,
+      category,
+      subType,
+      language,
+      headerType,
+      headerText,
+      bodyText,
+      bodySamples,
+      footerText,
+      buttons,
+      quickReplyText,
+      flowId,
+      flowButtonText,
+      carouselCards
+    } = req.body || {};
+
+    const allFiles = Array.isArray(req.files) ? req.files : [];
+    const uploadedFile = allFiles.find((f) => f.fieldname === 'headerMedia' || f.fieldname === 'headerImage') || null;
+    const carouselFiles = {};
+    allFiles.forEach((f) => {
+      if (f.fieldname.startsWith('carouselCardImage_')) {
+        carouselFiles[f.fieldname] = f;
+      }
+    });
+
+    const created = await metaTemplates.createMessageTemplate({
+      name,
+      category,
+      subType,
+      language,
+      headerType,
+      headerText,
+      headerMediaBuffer: uploadedFile ? uploadedFile.buffer : null,
+      headerMediaMime: uploadedFile ? uploadedFile.mimetype : '',
+      headerMediaName: uploadedFile ? uploadedFile.originalname : '',
+      bodyText,
+      bodySamples,
+      footerText,
+      buttons,
+      quickReplyText,
+      flowId,
+      flowButtonText,
+      carouselCards,
+      carouselFiles
+    });
+
+    res.json({ success: true, template: created });
+  } catch (error) {
+    console.error('[Meta Templates Create] Error:', error.message);
+    res.status(400).json({ error: error.message || 'Failed to create Meta template.' });
+  }
+});
+
+app.put('/api/admin/whatsapp/templates/:id', upload.any(), async (req, res) => {
+  try {
+    const {
+      category,
+      subType,
+      headerType,
+      headerText,
+      bodyText,
+      bodySamples,
+      footerText,
+      buttons,
+      quickReplyText,
+      flowId,
+      flowButtonText,
+      carouselCards
+    } = req.body || {};
+
+    const allFiles = Array.isArray(req.files) ? req.files : [];
+    const uploadedFile = allFiles.find((f) => f.fieldname === 'headerMedia' || f.fieldname === 'headerImage') || null;
+    const carouselFiles = {};
+    allFiles.forEach((f) => {
+      if (f.fieldname.startsWith('carouselCardImage_')) {
+        carouselFiles[f.fieldname] = f;
+      }
+    });
+
+    const updated = await metaTemplates.updateMessageTemplate(req.params.id, {
+      category,
+      subType,
+      headerType,
+      headerText,
+      headerMediaBuffer: uploadedFile ? uploadedFile.buffer : null,
+      headerMediaMime: uploadedFile ? uploadedFile.mimetype : '',
+      headerMediaName: uploadedFile ? uploadedFile.originalname : '',
+      bodyText,
+      bodySamples,
+      footerText,
+      buttons,
+      quickReplyText,
+      flowId,
+      flowButtonText,
+      carouselCards,
+      carouselFiles
+    });
+
+    res.json({ success: true, template: updated });
+  } catch (error) {
+    console.error('[Meta Templates Update] Error:', error.message);
+    res.status(400).json({ error: error.message || 'Failed to update Meta template.' });
+  }
+});
+
+app.delete('/api/admin/whatsapp/templates/:name', async (req, res) => {
+  try {
+    const result = await metaTemplates.deleteMessageTemplate(req.params.name);
+    res.json({ success: true, ...result });
+  } catch (error) {
+    console.error('[Meta Templates Delete] Error:', error.message);
+    res.status(400).json({ error: error.message || 'Failed to delete Meta template.' });
+  }
+});
+
 // AI & File Phone Number Extractor for Bulk Broadcast (PDF, Image/Screenshot, CSV, VCF, TXT, messy text)
 app.post('/api/admin/bulk-extract-numbers', upload.single('file'), async (req, res) => {
   try {
@@ -1354,7 +1486,8 @@ app.post('/api/admin/bulk-send/start', upload.single('imageFile'), async (req, r
       numbersRaw,
       variables,
       messageText,
-      defaultCountryCode
+      defaultCountryCode,
+      scheduledAt
     } = req.body || {};
 
     const started = await bulkBroadcast.startBroadcastJob({
@@ -1367,7 +1500,8 @@ app.post('/api/admin/bulk-send/start', upload.single('imageFile'), async (req, r
       variables: variables || '',
       messageText: messageText || '',
       numbersRaw: numbersRaw || '',
-      defaultCountryCode: defaultCountryCode || '91'
+      defaultCountryCode: defaultCountryCode || '91',
+      scheduledAt: scheduledAt || ''
     });
 
     res.json({
@@ -1404,6 +1538,29 @@ app.get('/api/admin/bulk-send/jobs', (req, res) => {
   res.json({ success: true, jobs: bulkBroadcast.listRecentBroadcastJobs() });
 });
 
+// Recover / log already-sent broadcast numbers into Firestore without re-sending WhatsApp messages
+app.post('/api/admin/bulk-send/recover', async (req, res) => {
+  try {
+    const {
+      numbersRaw = '',
+      templateName = 'newyear',
+      variables = '',
+      messageText = '',
+      defaultCountryCode = '91'
+    } = req.body || {};
+    const result = await bulkBroadcast.recoverBroadcastLogs({
+      numbersRaw,
+      templateName,
+      variables,
+      messageText,
+      defaultCountryCode
+    });
+    res.json({ success: true, ...result });
+  } catch (error) {
+    res.status(400).json({ error: error.message || 'Failed to recover broadcast logs.' });
+  }
+});
+
 // Legacy synchronous endpoint preserved for backward compatibility (uses the new fault-tolerant engine)
 app.post('/api/admin/bulk-send', upload.single('imageFile'), async (req, res) => {
   try {
@@ -1414,7 +1571,8 @@ app.post('/api/admin/bulk-send', upload.single('imageFile'), async (req, res) =>
       numbersRaw,
       variables,
       messageText,
-      defaultCountryCode
+      defaultCountryCode,
+      scheduledAt
     } = req.body || {};
 
     const started = await bulkBroadcast.startBroadcastJob({
@@ -1427,7 +1585,8 @@ app.post('/api/admin/bulk-send', upload.single('imageFile'), async (req, res) =>
       variables: variables || '',
       messageText: messageText || '',
       numbersRaw: numbersRaw || '',
-      defaultCountryCode: defaultCountryCode || '91'
+      defaultCountryCode: defaultCountryCode || '91',
+      scheduledAt: scheduledAt || ''
     });
 
     await started._donePromise;

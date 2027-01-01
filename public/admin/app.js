@@ -663,6 +663,7 @@ function setFilter(filterType) {
         INBOX: 'filter-inbox-btn',
         UNREAD: 'filter-unread-btn',
         HIGH: 'filter-high-btn',
+        ADS: 'filter-ads-btn',
         NOT_CALLED: 'filter-not-called-btn',
         NOT_TAKEN: 'filter-not-taken-btn',
         SPAM: 'filter-spam-btn',
@@ -836,14 +837,25 @@ function renderLeads() {
     listEl.innerHTML = '';
     
     let highScoreCount = 0;
+    let adsChatsCount = 0;
     let broadcastCount = 0;
     let totalInboxUnread = 0;
     let unreadChatsCount = 0;
+
+    const isAdLeadChat = (lead) => Boolean(
+        lead && (
+            ['META_CTWA_AD', 'META_AD', 'META_LEAD_AD'].includes(String(lead.source || '').toUpperCase()) ||
+            lead.ad_id ||
+            lead.campaign_id ||
+            lead.ad_headline
+        )
+    );
     
     allLeadsCache.forEach(lead => {
         const score = getLeadScore(lead);
         if (score >= 75 && !isLeadSpam(lead) && lead.lead_status !== 'BROADCAST') highScoreCount++;
-        if (lead.lead_status === 'BROADCAST') broadcastCount++;
+        if (isAdLeadChat(lead) && !isLeadSpam(lead) && lead.lead_status !== 'BROADCAST') adsChatsCount++;
+        if (lead.has_received_broadcast === true || lead.lead_status === 'BROADCAST') broadcastCount++;
         if (lead.lead_status !== 'BROADCAST') {
             const u = Number(lead.unread_count || 0);
             totalInboxUnread += u;
@@ -870,6 +882,8 @@ function renderLeads() {
             leadsToRender = leadsToRender.filter(l => Number(l.unread_count || 0) > 0);
         } else if (currentFilter === 'HIGH') {
             leadsToRender = leadsToRender.filter(l => getLeadScore(l) >= 75 && !isLeadSpam(l));
+        } else if (currentFilter === 'ADS') {
+            leadsToRender = leadsToRender.filter(l => isAdLeadChat(l) && !isLeadSpam(l));
         } else if (currentFilter === 'NOT_CALLED') {
             leadsToRender = leadsToRender.filter(l => {
                 const cs = l.call_status || (l.called === true ? 'CALLED' : 'NOT_CALLED');
@@ -929,12 +943,17 @@ function renderLeads() {
                     ? `<span style="background: rgba(245, 158, 11, 0.16); color: #d97706; font-size: 0.66rem; font-weight: 700; border-radius: 999px; padding: 1px 7px; white-space: nowrap;">📵 Not Taken</span>`
                     : `<span style="background: rgba(239, 68, 68, 0.14); color: #dc2626; font-size: 0.66rem; font-weight: 700; border-radius: 999px; padding: 1px 7px; white-space: nowrap;">Not Called</span>`));
 
+        const isGenericBroadcastName = String(lead.customer_name || '').trim().toLowerCase() === 'broadcast recipient';
+        const displayChatTitle = isGenericBroadcastName && lead.phone_number
+            ? formatDisplayPhone(lead.phone_number)
+            : (lead.customer_name || formatDisplayPhone(lead.phone_number) || 'Unknown User');
+
         card.innerHTML = `
             <div class="wa-avatar" style="background: ${avatar.color};">${avatar.initials}</div>
             <div style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px;">
                 <div style="display: flex; justify-content: space-between; align-items: baseline; gap: 8px;">
                     <span class="lead-name" style="font-weight: ${unreadCount > 0 ? '700' : '600'}; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
-                        ${escapeHtmlSafe(lead.customer_name || lead.phone_number || 'Unknown User')}
+                        ${escapeHtmlSafe(displayChatTitle)}
                     </span>
                     <span style="font-size: 0.72rem; color: ${unreadCount > 0 ? '#00a884' : 'var(--text-secondary)'}; font-weight: ${unreadCount > 0 ? '600' : '400'}; white-space: nowrap; flex-shrink: 0;">${timeStr}</span>
                 </div>
@@ -970,6 +989,17 @@ function renderLeads() {
         }
     }
     
+    // Update Ads Chats Badge
+    const adsBadge = document.getElementById('ads-chats-badge');
+    if (adsBadge) {
+        if (adsChatsCount > 0) {
+            adsBadge.style.display = 'block';
+            adsBadge.innerText = adsChatsCount;
+        } else {
+            adsBadge.style.display = 'none';
+        }
+    }
+
     // Update Broadcasts Badge
     const badge = document.getElementById('unread-broadcasts-badge');
     if (badge) {
@@ -1691,6 +1721,8 @@ let bulkPollTimer = null;
 let lastBulkJobSnapshot = null;
 let activeBulkResultTab = 'succeeded';
 let lastBulkParsedStats = { valid: [], duplicatesRemoved: 0, invalid: [] };
+let bulkHeaderObjectUrl = null;
+let bulkSendMode = 'now';
 
 const BULK_KNOWN_COUNTRY_CODES = [
     '971', '974', '966', '968', '965', '973', '977', '975', '880', '94',
@@ -1856,8 +1888,12 @@ function refreshBulkNumbersPreview() {
     const invPill = document.getElementById('bulk-pill-invalid');
     const invBox = document.getElementById('bulk-invalid-preview');
     const sendBtn = document.getElementById('bulk-send-btn');
+    const headerChip = document.getElementById('bulk-header-ready-chip');
+    const prevCount = document.getElementById('bulk-prev-count');
 
     if (validEl) validEl.innerText = String(parsed.valid.length);
+    if (headerChip) headerChip.innerText = `${parsed.valid.length} ready`;
+    if (prevCount) prevCount.innerText = String(parsed.valid.length);
     if (dupEl) dupEl.innerText = String(parsed.duplicatesRemoved);
     if (dupPill) dupPill.style.display = parsed.duplicatesRemoved > 0 ? 'inline-flex' : 'none';
     if (invEl) invEl.innerText = String(parsed.invalid.length);
@@ -1870,9 +1906,146 @@ function refreshBulkNumbersPreview() {
     }
 
     if (sendBtn && !activeBulkJobId) {
+        const isSched = bulkSendMode === 'schedule' && Boolean((document.getElementById('bulk-schedule-datetime')?.value || '').trim());
+        const baseLabel = isSched ? 'Schedule Broadcast' : 'Send Broadcast';
         sendBtn.innerText = parsed.valid.length > 0
-            ? `🚀 Send Broadcast (${parsed.valid.length} number${parsed.valid.length === 1 ? '' : 's'})`
-            : '🚀 Send Broadcast';
+            ? `${baseLabel} (${parsed.valid.length})`
+            : baseLabel;
+    }
+}
+
+function handleBulkHeaderImageChange(event) {
+    const file = event?.target?.files?.[0];
+    if (!file) return;
+    if (bulkHeaderObjectUrl) URL.revokeObjectURL(bulkHeaderObjectUrl);
+    bulkHeaderObjectUrl = URL.createObjectURL(file);
+
+    const emptyEl = document.getElementById('bulk-media-empty');
+    const rowEl = document.getElementById('bulk-media-preview-row');
+    const thumbEl = document.getElementById('bulk-media-thumb');
+    const nameEl = document.getElementById('bulk-media-filename');
+    if (thumbEl) thumbEl.src = bulkHeaderObjectUrl;
+    if (nameEl) nameEl.innerText = file.name || 'Header image';
+    if (emptyEl) emptyEl.style.display = 'none';
+    if (rowEl) rowEl.style.display = 'flex';
+    updateBulkLivePreview();
+}
+
+function handleBulkHeaderUrlInput(val) {
+    const url = String(val || '').trim();
+    const fileInput = document.getElementById('bulk-image-file');
+    if (!fileInput?.files?.[0]) {
+        const emptyEl = document.getElementById('bulk-media-empty');
+        const rowEl = document.getElementById('bulk-media-preview-row');
+        const thumbEl = document.getElementById('bulk-media-thumb');
+        const nameEl = document.getElementById('bulk-media-filename');
+        if (url) {
+            if (thumbEl) thumbEl.src = url;
+            if (nameEl) nameEl.innerText = 'Image from URL';
+            if (emptyEl) emptyEl.style.display = 'none';
+            if (rowEl) rowEl.style.display = 'flex';
+        } else {
+            if (emptyEl) emptyEl.style.display = 'flex';
+            if (rowEl) rowEl.style.display = 'none';
+        }
+    }
+    updateBulkLivePreview();
+}
+
+function clearBulkHeaderImage() {
+    const fileInput = document.getElementById('bulk-image-file');
+    const urlInput = document.getElementById('bulk-image-url');
+    if (fileInput) fileInput.value = '';
+    if (urlInput) urlInput.value = '';
+    if (bulkHeaderObjectUrl) {
+        URL.revokeObjectURL(bulkHeaderObjectUrl);
+        bulkHeaderObjectUrl = null;
+    }
+    const emptyEl = document.getElementById('bulk-media-empty');
+    const rowEl = document.getElementById('bulk-media-preview-row');
+    if (emptyEl) emptyEl.style.display = 'flex';
+    if (rowEl) rowEl.style.display = 'none';
+    updateBulkLivePreview();
+}
+
+function setBulkSendMode(mode) {
+    bulkSendMode = mode === 'schedule' ? 'schedule' : 'now';
+    document.getElementById('bulk-mode-now')?.classList.toggle('active', bulkSendMode === 'now');
+    document.getElementById('bulk-mode-schedule')?.classList.toggle('active', bulkSendMode === 'schedule');
+    const wrap = document.getElementById('bulk-schedule-wrap');
+    if (wrap) wrap.style.display = bulkSendMode === 'schedule' ? 'block' : 'none';
+    if (bulkSendMode === 'now') {
+        const dt = document.getElementById('bulk-schedule-datetime');
+        if (dt) dt.value = '';
+    }
+    updateBulkScheduleLabel();
+    refreshBulkNumbersPreview();
+}
+
+function applyBulkSchedulePreset(preset) {
+    const now = new Date();
+    let target = new Date(now.getTime());
+    if (preset === '15m') target.setMinutes(target.getMinutes() + 15);
+    else if (preset === '1h') target.setHours(target.getHours() + 1);
+    else if (preset === '3h') target.setHours(target.getHours() + 3);
+    else if (preset === 'tomorrow9') {
+        target.setDate(target.getDate() + 1);
+        target.setHours(9, 0, 0, 0);
+    }
+    const dt = document.getElementById('bulk-schedule-datetime');
+    if (dt) dt.value = toDatetimeLocalValue(target.toISOString());
+    updateBulkScheduleLabel();
+    refreshBulkNumbersPreview();
+}
+
+function updateBulkScheduleLabel() {
+    const timingEl = document.getElementById('bulk-prev-timing');
+    const timeTextEl = document.getElementById('bulk-wa-prev-time-text');
+    const val = (document.getElementById('bulk-schedule-datetime')?.value || '').trim();
+    if (bulkSendMode === 'schedule' && val) {
+        const d = new Date(val);
+        if (!isNaN(d.getTime())) {
+            const label = d.toLocaleString([], { dateStyle: 'short', timeStyle: 'short' });
+            if (timingEl) timingEl.innerText = `Scheduled: ${label}`;
+            if (timeTextEl) timeTextEl.innerText = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+            return;
+        }
+    }
+    if (timingEl) timingEl.innerText = bulkSendMode === 'schedule' ? 'Pick a schedule time' : 'Sending immediately';
+    if (timeTextEl) timeTextEl.innerText = 'Now';
+}
+
+function updateBulkLivePreview() {
+    const tpl = (document.getElementById('bulk-template')?.value || '').trim();
+    const body = (document.getElementById('bulk-message-text')?.value || '').trim();
+    const vars = (document.getElementById('bulk-variables')?.value || '').trim();
+    const url = (document.getElementById('bulk-image-url')?.value || '').trim();
+    const file = document.getElementById('bulk-image-file')?.files?.[0];
+
+    const tplTag = document.getElementById('bulk-preview-tpl-tag');
+    if (tplTag) tplTag.innerText = tpl || 'template';
+
+    const imgWrap = document.getElementById('bulk-wa-prev-img-wrap');
+    const imgEl = document.getElementById('bulk-wa-prev-img');
+    const previewSrc = file && bulkHeaderObjectUrl ? bulkHeaderObjectUrl : url;
+    if (imgWrap && imgEl) {
+        if (previewSrc) {
+            imgEl.src = previewSrc;
+            imgWrap.style.display = 'block';
+        } else {
+            imgWrap.style.display = 'none';
+        }
+    }
+
+    const bodyEl = document.getElementById('bulk-wa-prev-body');
+    if (bodyEl) {
+        if (body) {
+            bodyEl.innerText = body;
+        } else if (tpl) {
+            bodyEl.innerText = `[Template: ${tpl}]${vars ? `\nVariables: ${vars}` : ''}`;
+        } else {
+            bodyEl.innerText = 'Paste your message text to preview it here, or send directly using your approved Meta template.';
+        }
     }
 }
 
@@ -2088,7 +2261,1260 @@ function toggleBulkPanel() {
 function showBulkPanel() {
     switchMainPanel('bulk');
     refreshBulkNumbersPreview();
+    updateBulkLivePreview();
+    updateBulkScheduleLabel();
+    loadBulkTemplates(false);
     restoreActiveBulkJobIfAny();
+}
+
+// Meta WhatsApp Templates Picker & Direct-to-Meta Creator
+let waTemplatesCache = [];
+
+async function loadBulkTemplates(forceRefresh = false) {
+    const sel = document.getElementById('bulk-template-select');
+    const listEl = document.getElementById('watpl-existing-list');
+    if (!forceRefresh && waTemplatesCache.length > 0 && sel && sel.options.length > 1) {
+        renderWaTemplatesModalList();
+        return;
+    }
+    if (listEl) listEl.innerHTML = '<div class="wa-tpl-hint">Syncing templates from Meta…</div>';
+    try {
+        const res = await fetch('/api/admin/whatsapp/templates');
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.success) throw new Error(data.error || 'Could not load templates.');
+        waTemplatesCache = Array.isArray(data.templates) ? data.templates : [];
+
+        if (sel) {
+            const currentVal = sel.value || (document.getElementById('bulk-template')?.value || '').trim();
+            sel.innerHTML = '<option value="">Choose an approved Meta template…</option>';
+            waTemplatesCache.forEach(t => {
+                const opt = document.createElement('option');
+                opt.value = t.name;
+                const statusIcon = t.status === 'APPROVED' ? '✓' : (t.status === 'PENDING' ? '⏳' : '!');
+                const mediaTag = t.headerFormat === 'IMAGE' ? ' · Image' : '';
+                opt.textContent = `${statusIcon} ${t.name} (${t.language}${mediaTag}) — ${t.status}`;
+                sel.appendChild(opt);
+            });
+            if (currentVal && waTemplatesCache.some(t => t.name === currentVal)) {
+                sel.value = currentVal;
+            }
+        }
+        renderWaTemplatesModalList();
+    } catch (err) {
+        if (listEl) {
+            listEl.innerHTML = `<div class="wa-tpl-hint" style="color:#dc2626;">${escapeHtmlSafe(err.message)}</div>`;
+        }
+    }
+}
+
+function onBulkTemplateSelect(templateName) {
+    const infoEl = document.getElementById('bulk-tpl-selected-info');
+    if (!templateName) {
+        if (infoEl) infoEl.style.display = 'none';
+        return;
+    }
+    const tpl = waTemplatesCache.find(t => t.name === templateName);
+    if (!tpl) return;
+
+    const nameEl = document.getElementById('bulk-template');
+    const langEl = document.getElementById('bulk-language');
+    const msgEl = document.getElementById('bulk-message-text');
+    if (nameEl) nameEl.value = tpl.name;
+    if (langEl) langEl.value = tpl.language || 'en';
+    if (msgEl && tpl.bodyText) msgEl.value = tpl.bodyText;
+
+    if (infoEl) {
+        const parts = [`<strong>${escapeHtmlSafe(tpl.status)}</strong>`];
+        if (tpl.headerFormat === 'IMAGE') parts.push('Image header required (upload JPG/PNG below)');
+        if (tpl.variableCount > 0) parts.push(`${tpl.variableCount} variable(s) required`);
+        else parts.push('No variables needed');
+        infoEl.innerHTML = parts.join(' · ');
+        infoEl.style.display = 'flex';
+        infoEl.style.borderColor = tpl.status === 'APPROVED' ? 'rgba(0,168,132,0.3)' : 'rgba(245,158,11,0.4)';
+        infoEl.style.background = tpl.status === 'APPROVED' ? 'rgba(0,168,132,0.08)' : 'rgba(245,158,11,0.1)';
+    }
+    updateBulkLivePreview();
+}
+
+function renderWaTemplatesModalList() {
+    const listEl = document.getElementById('watpl-existing-list');
+    if (!listEl) return;
+    if (!waTemplatesCache.length) {
+        listEl.innerHTML = '<div class="wa-tpl-hint">No templates found on your WhatsApp Business Account yet.</div>';
+        return;
+    }
+    listEl.innerHTML = waTemplatesCache.map(t => {
+        const statusCls = `is-${String(t.status || '').toLowerCase()}`;
+        const btnBadge = Array.isArray(t.buttons) && t.buttons.length > 0 ? ` · ${t.buttons.length} btn` : '';
+        return `
+            <div class="wa-tpl-item">
+                <div class="wa-tpl-item-main">
+                    <div class="wa-tpl-item-name">${escapeHtmlSafe(t.name)}</div>
+                    <div class="wa-tpl-item-meta">${escapeHtmlSafe(t.category)} · ${escapeHtmlSafe(t.language)}${t.headerFormat && t.headerFormat !== 'NONE' ? ` · ${escapeHtmlSafe(t.headerFormat)}` : ''}${btnBadge}</div>
+                    ${t.rejectedReason && t.rejectedReason !== 'NONE' ? `<div class="wa-tpl-item-meta" style="color:#dc2626;">Reason: ${escapeHtmlSafe(t.rejectedReason)}</div>` : ''}
+                </div>
+                <div class="wa-tpl-item-actions">
+                    <span class="wa-tpl-status ${statusCls}">${escapeHtmlSafe(t.status)}</span>
+                    ${t.status === 'APPROVED' ? `<button type="button" class="bulk-mini-btn" onclick="useMetaTemplateFromModal('${escapeHtmlSafe(t.name)}')">Use</button>` : ''}
+                    <button type="button" class="bulk-mini-btn" onclick="editMetaTemplate('${escapeHtmlSafe(t.name)}')" title="Edit template in wizard">Edit</button>
+                    <button type="button" class="bulk-clear-link" onclick="deleteMetaTemplate('${escapeHtmlSafe(t.name)}')" title="Delete from Meta">Del</button>
+                </div>
+            </div>
+        `;
+    }).join('');
+}
+
+// ============================================
+// Meta-Style 2-Step Template Wizard State & Live Validation
+// ============================================
+let waTplStep = 1;
+let waTplCategory = 'MARKETING';
+let waTplSubType = 'DEFAULT';
+let waTplEditingId = null;
+let waTplEditingName = '';
+let waTplButtons = []; // [{ type, text, url, phone_number, example }]
+let waTplCarouselCards = []; // [{ body, buttonText, buttonUrl, file, previewUrl, error }]
+let waTplVarSamples = {}; // { 1: 'Sreenath', 2: 'Happy Moves' }
+let waTplPreviewObjectUrl = null;
+let waTplMediaError = '';
+
+const WA_TPL_CATEGORY_INFO = {
+    MARKETING: {
+        goodFor: 'Welcome messages, promotions, offers, coupons, newsletters, announcements',
+        areas: 'Media, header, body, footer, button',
+        types: [
+            {
+                id: 'DEFAULT',
+                name: 'Default',
+                desc: 'Send messages with media and customised buttons to engage your customers.',
+                goodFor: 'Welcome messages, promotions, offers, coupons, newsletters, announcements',
+                areas: 'Media, header, body, footer, button',
+                sampleBody: 'Hey there! Check out our latest offer now!\n\nUse code *HEALTH* to get an additional 10% off on your entire purchase.',
+                sampleButtons: [
+                    { icon: '↗', text: 'Shop now' },
+                    { icon: '⧉', text: 'Copy code' }
+                ],
+                sampleImage: '/images/tpl-preview-offer.jpg',
+                sampleBanner: '🎁 Offer Banner Image'
+            },
+            {
+                id: 'CATALOGUE',
+                name: 'Catalogue',
+                desc: 'Send messages that drive sales by connecting your product catalogue.',
+                goodFor: 'Product showcases, store promotions, browsing your WhatsApp catalogue',
+                areas: 'Body, footer, View catalog button',
+                sampleBody: 'Hi! Explore our latest product collection right inside WhatsApp and place your order effortlessly.',
+                sampleButtons: [{ icon: '🛍', text: 'View catalog' }],
+                sampleImage: '/images/tpl-preview-catalogue.jpg',
+                sampleBanner: '🛍 Product Catalogue'
+            },
+            {
+                id: 'FLOWS',
+                name: 'Flows',
+                desc: 'Send a form to capture customer interests, appointment requests or run surveys.',
+                goodFor: 'Demo bookings, lead capture forms, customer feedback surveys',
+                areas: 'Header, body, footer, Open form button',
+                sampleBody: 'Book your live product demo in under 30 seconds by tapping the form button below.',
+                sampleButtons: [{ icon: '📋', text: 'Open form' }],
+                sampleBanner: ''
+            },
+            {
+                id: 'ORDER_DETAILS',
+                name: 'Order details',
+                desc: 'Send messages through which customers can pay you.',
+                goodFor: 'Order invoices, payment links, instant checkout inside WhatsApp',
+                areas: 'Header, body, footer, Review and pay button',
+                sampleBody: 'Thank you for your order! Tap below to review your items and complete your payment securely.',
+                sampleButtons: [{ icon: '💳', text: 'Review and pay' }],
+                sampleBanner: ''
+            },
+            {
+                id: 'CALL_PERMISSION',
+                name: 'Calling permissions request',
+                desc: 'Ask customers if you can call them on WhatsApp.',
+                goodFor: 'Getting customer consent before making WhatsApp Business voice calls',
+                areas: 'Body (Meta automatically adds Allow / Decline call prompt)',
+                sampleBody: 'Would you like our team to give you a quick WhatsApp call to explain pricing and schedule a demo?',
+                sampleButtons: [
+                    { icon: '📞', text: 'Allow calls' },
+                    { icon: '✕', text: 'Decline' }
+                ],
+                sampleBanner: ''
+            },
+            {
+                id: 'CAROUSEL',
+                name: 'Carousel',
+                desc: 'Send a single text message accompanied by a set of up to 10 media cards in a horizontally scrollable view.',
+                goodFor: 'Highlighting multiple products, clinic packages, offers, or features side-by-side',
+                areas: 'Main body + 2 to 10 media cards (image, description, button)',
+                sampleBody: 'Swipe through our top solutions for your clinic!',
+                sampleButtons: [],
+                sampleBanner: ''
+            }
+        ]
+    },
+    UTILITY: {
+        goodFor: 'Order confirmations, appointment reminders, account updates, payment receipts',
+        areas: 'Header, body, footer, button',
+        types: [
+            {
+                id: 'DEFAULT',
+                name: 'Default',
+                desc: 'Send transactional alerts and important updates to existing customers.',
+                goodFor: 'Appointment reminders, confirmations, status updates',
+                areas: 'Header, body, footer, buttons',
+                sampleBody: 'Hi! This is a quick update confirming your appointment scheduled for tomorrow at 10:30 AM.',
+                sampleButtons: [{ icon: '↩', text: 'Confirm' }],
+                sampleBanner: ''
+            },
+            {
+                id: 'ORDER_DETAILS',
+                name: 'Order details',
+                desc: 'Send payment summary and invoice messages for completed orders.',
+                goodFor: 'Order receipts, invoice payment requests',
+                areas: 'Header, body, footer, Review and pay button',
+                sampleBody: 'Your order invoice is ready. Tap below to review the breakdown and complete payment.',
+                sampleButtons: [{ icon: '💳', text: 'Review and pay' }],
+                sampleBanner: ''
+            },
+            {
+                id: 'FLOWS',
+                name: 'Flows',
+                desc: 'Send an interactive form to collect booking details or feedback.',
+                goodFor: 'Rescheduling appointments, intake forms, service surveys',
+                areas: 'Header, body, footer, Flow button',
+                sampleBody: 'Please tap below to fill out your quick confirmation form.',
+                sampleButtons: [{ icon: '📋', text: 'Open form' }],
+                sampleBanner: ''
+            },
+            {
+                id: 'CALL_PERMISSION',
+                name: 'Calling permissions request',
+                desc: 'Request customer permission to call them regarding their active request.',
+                goodFor: 'Support callbacks, delivery coordination',
+                areas: 'Body (Meta adds Allow / Decline call controls)',
+                sampleBody: 'May our team call you on WhatsApp regarding your active inquiry?',
+                sampleButtons: [
+                    { icon: '📞', text: 'Allow calls' },
+                    { icon: '✕', text: 'Decline' }
+                ],
+                sampleBanner: ''
+            }
+        ]
+    },
+    AUTHENTICATION: {
+        goodFor: 'One-time passcodes (OTP), login codes, verification pins',
+        areas: 'Meta fixed secure verification body + 10-min expiry + Copy code button',
+        types: [
+            {
+                id: 'OTP',
+                name: 'One-time passcode',
+                desc: 'Send a secure 6-digit code with a one-tap Copy code button.',
+                goodFor: 'Login verification, PIN reset OTPs, account security codes',
+                areas: 'Meta fixed verification message + Copy code button',
+                sampleBody: '*123456* is your verification code. For your security, do not share this code.',
+                sampleButtons: [{ icon: '⧉', text: 'Copy code' }],
+                sampleBanner: ''
+            }
+        ]
+    }
+};
+
+function getCurrentWaTplSubTypeObj() {
+    const info = WA_TPL_CATEGORY_INFO[waTplCategory] || WA_TPL_CATEGORY_INFO.MARKETING;
+    return info.types.find(t => t.id === waTplSubType) || info.types[0];
+}
+
+function openWaTemplateModal() {
+    waTplEditingId = null;
+    waTplEditingName = '';
+    waTplButtons = [];
+    waTplCarouselCards.forEach(c => { if (c.previewUrl) URL.revokeObjectURL(c.previewUrl); });
+    waTplCarouselCards = [
+        { body: '', buttonText: 'Learn More', buttonUrl: '', file: null, previewUrl: '', error: '' },
+        { body: '', buttonText: 'Learn More', buttonUrl: '', file: null, previewUrl: '', error: '' }
+    ];
+    waTplVarSamples = {};
+    waTplMediaError = '';
+    clearWaTplPreviewMedia();
+    resetWaTplFormFields();
+    const flowIdEl = document.getElementById('watpl-flow-id');
+    if (flowIdEl) flowIdEl.value = '';
+    const flowBtnEl = document.getElementById('watpl-flow-btn-text');
+    if (flowBtnEl) flowBtnEl.value = 'Open form';
+    const modal = document.getElementById('wa-template-modal');
+    if (modal) modal.style.display = 'flex';
+    const titleEl = document.getElementById('watpl-modal-title');
+    if (titleEl) titleEl.innerText = 'Create Meta WhatsApp Template';
+    const editBanner = document.getElementById('watpl-edit-banner');
+    if (editBanner) editBanner.style.display = 'none';
+    const nameEl = document.getElementById('watpl-name');
+    if (nameEl) nameEl.disabled = false;
+    const langEl = document.getElementById('watpl-language');
+    if (langEl) langEl.disabled = false;
+    const statusEl = document.getElementById('watpl-submit-status');
+    if (statusEl) statusEl.style.display = 'none';
+
+    selectWaTplCategory('MARKETING');
+    goWaTplStep(1);
+    renderWaTplButtons();
+    renderWaTplCarouselCards();
+    renderWaTplVariableSamples();
+    updateWaTplCharCounts();
+    updateWaTplLivePreview();
+    loadBulkTemplates(true);
+}
+
+function editMetaTemplate(name) {
+    const tpl = waTemplatesCache.find(t => t.name === name);
+    if (!tpl) return;
+    waTplEditingId = tpl.id || '';
+    waTplEditingName = tpl.name || '';
+    waTplMediaError = '';
+    clearWaTplPreviewMedia();
+
+    const titleEl = document.getElementById('watpl-modal-title');
+    if (titleEl) titleEl.innerText = 'Edit Meta WhatsApp Template';
+    const editBanner = document.getElementById('watpl-edit-banner');
+    const editLabel = document.getElementById('watpl-edit-name-label');
+    if (editLabel) editLabel.innerText = tpl.name;
+    if (editBanner) editBanner.style.display = 'block';
+
+    selectWaTplCategory(tpl.category || 'MARKETING');
+
+    const nameEl = document.getElementById('watpl-name');
+    if (nameEl) { nameEl.value = tpl.name; nameEl.disabled = true; }
+    const langEl = document.getElementById('watpl-language');
+    if (langEl) { langEl.value = tpl.language || 'en'; langEl.disabled = true; }
+    const hTypeEl = document.getElementById('watpl-header-type');
+    if (hTypeEl) hTypeEl.value = tpl.headerFormat || 'NONE';
+    onWaTplHeaderTypeChange(tpl.headerFormat || 'NONE');
+    const hTextEl = document.getElementById('watpl-header-text');
+    if (hTextEl) hTextEl.value = tpl.headerText || '';
+    const bodyEl = document.getElementById('watpl-body');
+    if (bodyEl) bodyEl.value = tpl.bodyText || '';
+    const footEl = document.getElementById('watpl-footer');
+    if (footEl) footEl.value = tpl.footerText || '';
+
+    waTplVarSamples = {};
+    (tpl.bodySamples || []).forEach((s, idx) => { waTplVarSamples[idx + 1] = String(s || ''); });
+    waTplButtons = (tpl.buttons || []).map(b => ({
+        type: String(b.type || 'QUICK_REPLY').toUpperCase(),
+        text: String(b.text || ''),
+        url: String(b.url || ''),
+        phone_number: String(b.phone_number || ''),
+        example: String(b.example || '')
+    }));
+
+    const statusEl = document.getElementById('watpl-submit-status');
+    if (statusEl) statusEl.style.display = 'none';
+
+    goWaTplStep(2);
+    renderWaTplButtons();
+    renderWaTplVariableSamples();
+    updateWaTplCharCounts();
+    validateWaTplAll(false);
+    updateWaTplLivePreview();
+}
+
+function resetWaTplFormFields() {
+    ['watpl-name', 'watpl-header-text', 'watpl-body', 'watpl-footer'].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) { el.value = ''; el.classList.remove('is-invalid'); }
+    });
+    const hType = document.getElementById('watpl-header-type');
+    if (hType) hType.value = 'NONE';
+    const hFile = document.getElementById('watpl-header-image');
+    if (hFile) hFile.value = '';
+    ['watpl-err-name', 'watpl-err-header', 'watpl-err-media', 'watpl-err-body', 'watpl-err-footer', 'watpl-err-buttons'].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.style.display = 'none';
+    });
+    onWaTplHeaderTypeChange('NONE');
+}
+
+function clearWaTplPreviewMedia() {
+    if (waTplPreviewObjectUrl) {
+        URL.revokeObjectURL(waTplPreviewObjectUrl);
+        waTplPreviewObjectUrl = null;
+    }
+    const f = document.getElementById('watpl-header-image');
+    if (f) f.value = '';
+}
+
+function closeWaTemplateModal() {
+    const modal = document.getElementById('wa-template-modal');
+    if (modal) modal.style.display = 'none';
+    const menu = document.getElementById('watpl-addbtn-menu');
+    if (menu) menu.style.display = 'none';
+}
+
+function selectWaTplCategory(cat) {
+    waTplCategory = ['MARKETING', 'UTILITY', 'AUTHENTICATION'].includes(cat) ? cat : 'MARKETING';
+    ['MARKETING', 'UTILITY', 'AUTHENTICATION'].forEach(c => {
+        document.getElementById(`watpl-cat-${c}`)?.classList.toggle('active', c === waTplCategory);
+    });
+    const info = WA_TPL_CATEGORY_INFO[waTplCategory];
+    waTplSubType = info.types[0].id;
+    const listEl = document.getElementById('watpl-type-list');
+    if (listEl) {
+        listEl.innerHTML = info.types.map(tp => `
+            <button type="button" class="wa-tpl-type-row ${tp.id === waTplSubType ? 'active' : ''}" onclick="selectWaTplSubType('${tp.id}', this)">
+                <span class="wa-tpl-type-radio"></span>
+                <span><strong>${escapeHtmlSafe(tp.name)}</strong><small>${escapeHtmlSafe(tp.desc)}</small></span>
+            </button>
+        `).join('');
+    }
+    syncWaTplSubTypeUI();
+}
+
+function selectWaTplSubType(typeId, btnEl) {
+    waTplSubType = typeId;
+    document.querySelectorAll('.wa-tpl-type-row').forEach(el => el.classList.remove('active'));
+    btnEl?.classList.add('active');
+    syncWaTplSubTypeUI();
+}
+
+function syncWaTplSubTypeUI() {
+    const subObj = getCurrentWaTplSubTypeObj();
+    const gf = document.getElementById('watpl-good-for');
+    const ca = document.getElementById('watpl-custom-areas');
+    if (gf) gf.innerText = subObj.goodFor || '';
+    if (ca) ca.innerText = subObj.areas || '';
+
+    const isAuth = waTplCategory === 'AUTHENTICATION';
+    const isCarousel = !isAuth && waTplSubType === 'CAROUSEL';
+    const isFlow = !isAuth && waTplSubType === 'FLOWS';
+    const isCatalogue = !isAuth && waTplSubType === 'CATALOGUE';
+    const isOrder = !isAuth && waTplSubType === 'ORDER_DETAILS';
+    const isCall = !isAuth && waTplSubType === 'CALL_PERMISSION';
+
+    const authCard = document.getElementById('watpl-auth-notice');
+    const contentCard = document.getElementById('watpl-content-card');
+    const btnCard = document.getElementById('watpl-buttons-card');
+    const flowCard = document.getElementById('watpl-flow-card');
+    const carouselCard = document.getElementById('watpl-carousel-card');
+    const bannerEl = document.getElementById('watpl-subtype-banner');
+
+    if (authCard) authCard.style.display = isAuth ? 'block' : 'none';
+    if (contentCard) contentCard.style.display = isAuth ? 'none' : 'block';
+    if (btnCard) btnCard.style.display = (!isAuth && waTplSubType === 'DEFAULT') ? 'block' : 'none';
+    if (flowCard) flowCard.style.display = isFlow ? 'block' : 'none';
+    if (carouselCard) carouselCard.style.display = isCarousel ? 'block' : 'none';
+
+    const headerSel = document.getElementById('watpl-header-type');
+    const headerWrap = headerSel?.closest('.bulk-field');
+    const footerWrap = document.getElementById('watpl-footer')?.closest('.bulk-field');
+    if (headerWrap) headerWrap.style.display = (isCarousel || isCall || isCatalogue) ? 'none' : 'block';
+    if (footerWrap) footerWrap.style.display = (isCarousel || isCall) ? 'none' : 'block';
+
+    if (bannerEl) {
+        if (isCatalogue) {
+            bannerEl.innerText = '🛍 Catalogue template: Automatically attaches Meta’s "View catalog" button linked to your connected WhatsApp product catalogue.';
+            bannerEl.style.display = 'block';
+        } else if (isOrder) {
+            bannerEl.innerText = '💳 Order details template: Automatically attaches Meta’s "Review and pay" button so customers can pay inside WhatsApp.';
+            bannerEl.style.display = 'block';
+        } else if (isCall) {
+            bannerEl.innerText = '📞 Calling permissions request: Meta automatically adds the "Allow calls" / "Decline" permission prompt below your message.';
+            bannerEl.style.display = 'block';
+        } else if (isFlow) {
+            bannerEl.innerText = '📋 Flows template: Connects to your interactive form created in WhatsApp Manager → Flows.';
+            bannerEl.style.display = 'block';
+        } else if (isCarousel) {
+            bannerEl.innerText = '🎠 Carousel template: Add 2 to 10 horizontally scrollable image cards below.';
+            bannerEl.style.display = 'block';
+        } else {
+            bannerEl.style.display = 'none';
+        }
+    }
+
+    updateWaTplLivePreview();
+}
+
+function addWaTplCarouselCard() {
+    if (waTplCarouselCards.length >= 10) {
+        return setWaTplFieldError('watpl-err-carousel', null, 'Meta allows a maximum of 10 cards in a Carousel template.');
+    }
+    waTplCarouselCards.push({ body: '', buttonText: 'Learn More', buttonUrl: '', file: null, previewUrl: '', error: '' });
+    renderWaTplCarouselCards();
+    updateWaTplLivePreview();
+}
+
+function removeWaTplCarouselCard(idx) {
+    if (waTplCarouselCards.length <= 2) {
+        return setWaTplFieldError('watpl-err-carousel', null, 'Carousel templates require at least 2 cards.');
+    }
+    const removed = waTplCarouselCards.splice(idx, 1)[0];
+    if (removed?.previewUrl) URL.revokeObjectURL(removed.previewUrl);
+    renderWaTplCarouselCards();
+    updateWaTplLivePreview();
+}
+
+function updateWaTplCarouselField(idx, field, val) {
+    if (!waTplCarouselCards[idx]) return;
+    waTplCarouselCards[idx][field] = val;
+    validateWaTplField('carousel');
+    updateWaTplLivePreview();
+}
+
+function handleWaTplCarouselImage(idx, event) {
+    const file = event?.target?.files?.[0] || null;
+    const card = waTplCarouselCards[idx];
+    if (!card) return;
+    if (card.previewUrl) URL.revokeObjectURL(card.previewUrl);
+    card.previewUrl = '';
+    card.file = null;
+    card.error = '';
+
+    if (file) {
+        const mime = String(file.type || '').toLowerCase();
+        const nameL = String(file.name || '').toLowerCase();
+        if (!/^image\/(jpeg|png)$/.test(mime) && !/\.(jpe?g|png)$/i.test(nameL)) {
+            card.error = 'Only JPG or PNG images are allowed.';
+        } else if (file.size > 5 * 1024 * 1024) {
+            card.error = `Image is ${(file.size / 1024 / 1024).toFixed(1)} MB (max 5 MB).`;
+        } else {
+            card.file = file;
+            card.previewUrl = URL.createObjectURL(file);
+        }
+    }
+    renderWaTplCarouselCards();
+    validateWaTplField('carousel');
+    updateWaTplLivePreview();
+}
+
+function renderWaTplCarouselCards() {
+    const listEl = document.getElementById('watpl-carousel-list');
+    if (!listEl) return;
+    listEl.innerHTML = waTplCarouselCards.map((c, i) => `
+        <div class="wa-tpl-btn-row">
+            <div class="wa-tpl-btn-row-head">
+                <span>Card #${i + 1}</span>
+                <button type="button" class="bulk-clear-link" onclick="removeWaTplCarouselCard(${i})">Remove</button>
+            </div>
+            <div class="wa-tpl-card-img-row">
+                ${c.previewUrl ? `<img class="wa-tpl-card-thumb" src="${c.previewUrl}" alt="Card ${i + 1}">` : ''}
+                <input type="file" class="bulk-input" style="padding: 6px 8px; font-size: 0.78rem;" accept="image/jpeg,image/png" onchange="handleWaTplCarouselImage(${i}, event)">
+            </div>
+            ${c.error ? `<div class="wa-tpl-field-err" style="margin-bottom: 6px;">⚠️ ${escapeHtmlSafe(c.error)}</div>` : ''}
+            <textarea class="bulk-textarea" rows="2" maxlength="160" style="font-size: 0.82rem; margin-bottom: 6px;" placeholder="Card #${i + 1} description (max 160 chars)" oninput="updateWaTplCarouselField(${i}, 'body', this.value)">${escapeHtmlSafe(c.body)}</textarea>
+            <div class="wa-tpl-btn-fields">
+                <input type="text" class="bulk-input" maxlength="25" placeholder="Button label (e.g. Learn More)" value="${escapeHtmlSafe(c.buttonText)}" oninput="updateWaTplCarouselField(${i}, 'buttonText', this.value)">
+                <input type="url" class="bulk-input" placeholder="Optional URL (https://...)" value="${escapeHtmlSafe(c.buttonUrl)}" oninput="updateWaTplCarouselField(${i}, 'buttonUrl', this.value)">
+            </div>
+        </div>
+    `).join('');
+}
+
+function goWaTplStep(step) {
+    waTplStep = step === 2 ? 2 : 1;
+    const s1 = document.getElementById('watpl-step-1');
+    const s2 = document.getElementById('watpl-step-2');
+    const i1 = document.getElementById('watpl-step-ind-1');
+    const i2 = document.getElementById('watpl-step-ind-2');
+    const leftBtn = document.getElementById('watpl-foot-left-btn');
+    const nextBtn = document.getElementById('watpl-next-btn');
+    const subBtn = document.getElementById('watpl-submit-btn');
+    const hints = document.getElementById('watpl-setup-hints');
+
+    if (s1) s1.style.display = waTplStep === 1 ? 'block' : 'none';
+    if (s2) s2.style.display = waTplStep === 2 ? 'block' : 'none';
+    if (i1) {
+        i1.classList.toggle('active', waTplStep === 1);
+        i1.classList.toggle('done', waTplStep === 2);
+    }
+    if (i2) i2.classList.toggle('active', waTplStep === 2);
+    if (leftBtn) leftBtn.innerText = waTplStep === 1 ? 'Discard' : '← Previous';
+    if (nextBtn) nextBtn.style.display = waTplStep === 1 ? 'inline-block' : 'none';
+    if (subBtn) {
+        subBtn.style.display = waTplStep === 2 ? 'inline-block' : 'none';
+        subBtn.innerText = waTplEditingId ? 'Save Changes to Meta' : 'Submit for Review';
+    }
+    if (hints) hints.style.display = waTplStep === 1 ? 'block' : 'none';
+    updateWaTplLivePreview();
+}
+
+function onWaTplFooterLeft() {
+    if (waTplStep === 2 && !waTplEditingId) goWaTplStep(1);
+    else closeWaTemplateModal();
+}
+
+function formatWhatsAppPreviewHtml(text) {
+    let html = escapeHtmlSafe(text || '');
+    html = html.replace(/\*([^*\n]+)\*/g, '<strong>$1</strong>');
+    html = html.replace(/_([^_\n]+)_/g, '<em>$1</em>');
+    html = html.replace(/~([^~\n]+)~/g, '<del>$1</del>');
+    return html;
+}
+
+function setWaTplFieldError(errId, inputEl, msg) {
+    const errEl = document.getElementById(errId);
+    if (errEl) {
+        errEl.innerText = msg ? `⚠️ ${msg}` : '';
+        errEl.style.display = msg ? 'block' : 'none';
+    }
+    if (inputEl) inputEl.classList.toggle('is-invalid', Boolean(msg));
+    return !msg;
+}
+
+function handleWaTplHeaderImageChange(event) {
+    const file = event?.target?.files?.[0] || null;
+    const hType = String(document.getElementById('watpl-header-type')?.value || 'NONE').toUpperCase();
+    const inputEl = document.getElementById('watpl-header-image');
+
+    if (waTplPreviewObjectUrl) {
+        URL.revokeObjectURL(waTplPreviewObjectUrl);
+        waTplPreviewObjectUrl = null;
+    }
+    waTplMediaError = '';
+
+    if (!file) {
+        setWaTplFieldError('watpl-err-media', inputEl, '');
+        updateWaTplLivePreview();
+        return;
+    }
+
+    const mime = String(file.type || '').toLowerCase();
+    const nameL = String(file.name || '').toLowerCase();
+    if (hType === 'IMAGE') {
+        if (!/^image\/(jpeg|png)$/.test(mime) && !/\.(jpe?g|png)$/i.test(nameL)) {
+            waTplMediaError = 'Only JPG or PNG images are allowed by Meta for WhatsApp template headers.';
+        } else if (file.size > 5 * 1024 * 1024) {
+            waTplMediaError = `Image is ${(file.size / 1024 / 1024).toFixed(1)} MB. Meta maximum for images is 5 MB.`;
+        }
+    } else if (hType === 'VIDEO') {
+        if (!/^video\/mp4$/.test(mime) && !/\.mp4$/i.test(nameL)) {
+            waTplMediaError = 'Only MP4 videos are allowed by Meta for template headers.';
+        } else if (file.size > 16 * 1024 * 1024) {
+            waTplMediaError = `Video is ${(file.size / 1024 / 1024).toFixed(1)} MB. Meta maximum for videos is 16 MB.`;
+        }
+    } else if (hType === 'DOCUMENT') {
+        if (mime !== 'application/pdf' && !/\.pdf$/i.test(nameL)) {
+            waTplMediaError = 'Only PDF documents are allowed by Meta for template headers.';
+        } else if (file.size > 100 * 1024 * 1024) {
+            waTplMediaError = `PDF is ${(file.size / 1024 / 1024).toFixed(1)} MB. Meta maximum for documents is 100 MB.`;
+        }
+    }
+
+    setWaTplFieldError('watpl-err-media', inputEl, waTplMediaError);
+    if (!waTplMediaError && hType === 'IMAGE') {
+        waTplPreviewObjectUrl = URL.createObjectURL(file);
+    }
+    updateWaTplLivePreview();
+}
+
+function validateWaTplField(field) {
+    if (waTplCategory === 'AUTHENTICATION' && field !== 'name') return true;
+
+    if (field === 'name') {
+        const el = document.getElementById('watpl-name');
+        const val = String(el?.value || '').trim();
+        const cnt = document.getElementById('watpl-name-count');
+        if (cnt) cnt.innerText = `${val.length} / 512`;
+        if (!val) return setWaTplFieldError('watpl-err-name', el, 'Template name is required.');
+        if (val.length < 2) return setWaTplFieldError('watpl-err-name', el, 'Template name must be at least 2 characters.');
+        if (!/^[a-z0-9_]+$/.test(val)) return setWaTplFieldError('watpl-err-name', el, 'Only lowercase letters, numbers, and underscores (_) are allowed.');
+        return setWaTplFieldError('watpl-err-name', el, '');
+    }
+
+    if (field === 'headerText') {
+        const hType = String(document.getElementById('watpl-header-type')?.value || 'NONE').toUpperCase();
+        const el = document.getElementById('watpl-header-text');
+        const val = String(el?.value || '');
+        const cnt = document.getElementById('watpl-header-count');
+        if (cnt) cnt.innerText = `${val.length} / 60`;
+        if (hType !== 'TEXT') return setWaTplFieldError('watpl-err-header', el, '');
+        if (!val.trim()) return setWaTplFieldError('watpl-err-header', el, 'Header text is required when Header is set to Text.');
+        if (val.length > 60) return setWaTplFieldError('watpl-err-header', el, `Header text cannot exceed 60 characters (${val.length}/60).`);
+        if (/\{\{\d+\}\}/.test(val)) return setWaTplFieldError('watpl-err-header', el, 'Header variables are not supported here. Keep it plain text.');
+        return setWaTplFieldError('watpl-err-header', el, '');
+    }
+
+    if (field === 'body') {
+        const el = document.getElementById('watpl-body');
+        const val = String(el?.value || '');
+        const trimmed = val.trim();
+        if (!trimmed) return setWaTplFieldError('watpl-err-body', el, 'Message body cannot be empty.');
+        if (val.length > 1024) return setWaTplFieldError('watpl-err-body', el, `Body exceeds Meta limit (${val.length}/1024 characters).`);
+        if (/\{\{[^0-9}]*\}\}|\{\{\s*\}\}/.test(val)) return setWaTplFieldError('watpl-err-body', el, 'Invalid variable format. Use {{1}}, {{2}}, etc.');
+        const matches = val.match(/\{\{\d+\}\}/g) || [];
+        if (matches.length > 0) {
+            const nums = [...new Set(matches.map(m => parseInt(m.replace(/\D/g, ''), 10)))].sort((a, b) => a - b);
+            if (nums[0] !== 1 || nums.length !== Math.max(...nums)) {
+                return setWaTplFieldError('watpl-err-body', el, 'Variables must be in order starting from {{1}} (e.g. {{1}}, {{2}}).');
+            }
+            if (/^\{\{\d+\}\}/.test(trimmed) || /\{\{\d+\}\}$/.test(trimmed)) {
+                return setWaTplFieldError('watpl-err-body', el, 'Meta rejects variables at the very start or end of the body — add text before and after.');
+            }
+        }
+        return setWaTplFieldError('watpl-err-body', el, '');
+    }
+
+    if (field === 'footer') {
+        const el = document.getElementById('watpl-footer');
+        const val = String(el?.value || '');
+        const cnt = document.getElementById('watpl-footer-count');
+        if (cnt) cnt.innerText = `${val.length} / 60`;
+        if (val.length > 60) return setWaTplFieldError('watpl-err-footer', el, `Footer cannot exceed 60 characters (${val.length}/60).`);
+        if (/\{\{\d+\}\}/.test(val)) return setWaTplFieldError('watpl-err-footer', el, 'Footer cannot contain variables like {{1}}.');
+        return setWaTplFieldError('watpl-err-footer', el, '');
+    }
+
+    if (field === 'buttons') {
+        let msg = '';
+        let urlCount = 0;
+        let phoneCount = 0;
+        let copyCount = 0;
+        for (let i = 0; i < waTplButtons.length; i++) {
+            const b = waTplButtons[i];
+            if (b.type === 'QUICK_REPLY') {
+                if (!b.text.trim()) { msg = `Button #${i + 1}: Quick Reply label is required.`; break; }
+                if (b.text.length > 25) { msg = `Button #${i + 1}: Quick Reply label max 25 chars.`; break; }
+            } else if (b.type === 'URL') {
+                urlCount++;
+                if (urlCount > 2) { msg = 'Meta allows maximum 2 Visit Website buttons.'; break; }
+                if (!b.text.trim()) { msg = `Button #${i + 1}: Website button text is required.`; break; }
+                if (b.text.length > 25) { msg = `Button #${i + 1}: Website button text max 25 chars.`; break; }
+                if (!/^https?:\/\/.+\..+/i.test(b.url.trim())) { msg = `Button #${i + 1}: Enter a valid URL starting with https://`; break; }
+            } else if (b.type === 'PHONE_NUMBER') {
+                phoneCount++;
+                if (phoneCount > 1) { msg = 'Meta allows only 1 Call Phone Number button.'; break; }
+                if (!b.text.trim()) { msg = `Button #${i + 1}: Call button text is required.`; break; }
+                const digits = String(b.phone_number || '').replace(/\D/g, '');
+                if (digits.length < 8 || digits.length > 15) { msg = `Button #${i + 1}: Enter valid phone with country code (e.g. +919037910811).`; break; }
+            } else if (b.type === 'COPY_CODE') {
+                copyCount++;
+                if (copyCount > 1) { msg = 'Meta allows only 1 Copy Offer Code button.'; break; }
+                if (!b.example.trim()) { msg = `Button #${i + 1}: Sample offer code is required.`; break; }
+                if (b.example.length > 20) { msg = `Button #${i + 1}: Offer code max 20 chars.`; break; }
+            }
+        }
+        return setWaTplFieldError('watpl-err-buttons', null, msg);
+    }
+
+    if (field === 'flow') {
+        const el = document.getElementById('watpl-flow-id');
+        const val = String(el?.value || '').trim();
+        if (waTplSubType !== 'FLOWS') return setWaTplFieldError('watpl-err-flow', el, '');
+        if (!val) return setWaTplFieldError('watpl-err-flow', el, 'Enter your Meta Flow ID (from WhatsApp Manager → Flows).');
+        return setWaTplFieldError('watpl-err-flow', el, '');
+    }
+
+    if (field === 'carousel') {
+        if (waTplSubType !== 'CAROUSEL') return setWaTplFieldError('watpl-err-carousel', null, '');
+        if (waTplCarouselCards.length < 2) return setWaTplFieldError('watpl-err-carousel', null, 'Add at least 2 Carousel cards.');
+        for (let i = 0; i < waTplCarouselCards.length; i++) {
+            const c = waTplCarouselCards[i];
+            if (c.error) return setWaTplFieldError('watpl-err-carousel', null, `Card #${i + 1}: ${c.error}`);
+            if (!waTplEditingId && !c.file) return setWaTplFieldError('watpl-err-carousel', null, `Card #${i + 1}: Upload a JPG/PNG image.`);
+            if (!String(c.body || '').trim()) return setWaTplFieldError('watpl-err-carousel', null, `Card #${i + 1}: Description text is required.`);
+            if (String(c.buttonUrl || '').trim() && !/^https?:\/\/.+\..+/i.test(c.buttonUrl.trim())) {
+                return setWaTplFieldError('watpl-err-carousel', null, `Card #${i + 1}: Button URL must start with https://`);
+            }
+        }
+        return setWaTplFieldError('watpl-err-carousel', null, '');
+    }
+
+    return true;
+}
+
+function validateWaTplAll(requireMediaFile = true) {
+    let ok = validateWaTplField('name');
+    if (waTplCategory === 'AUTHENTICATION') return ok;
+
+    if (waTplSubType === 'CAROUSEL') {
+        ok = validateWaTplField('body') && ok;
+        ok = validateWaTplField('carousel') && ok;
+        return ok;
+    }
+
+    if (waTplSubType === 'FLOWS') {
+        ok = validateWaTplField('flow') && ok;
+    }
+
+    const hType = String(document.getElementById('watpl-header-type')?.value || 'NONE').toUpperCase();
+    if (!['CAROUSEL', 'CALL_PERMISSION', 'CATALOGUE'].includes(waTplSubType)) {
+        if (hType === 'TEXT') ok = validateWaTplField('headerText') && ok;
+        if (['IMAGE', 'VIDEO', 'DOCUMENT'].includes(hType)) {
+            const f = document.getElementById('watpl-header-image')?.files?.[0] || null;
+            if (waTplMediaError) {
+                setWaTplFieldError('watpl-err-media', document.getElementById('watpl-header-image'), waTplMediaError);
+                ok = false;
+            } else if (requireMediaFile && !waTplEditingId && !f) {
+                setWaTplFieldError('watpl-err-media', document.getElementById('watpl-header-image'), `Please upload a sample ${hType.toLowerCase()} file required by Meta.`);
+                ok = false;
+            }
+        }
+    }
+    ok = validateWaTplField('body') && ok;
+    if (!['CAROUSEL', 'CALL_PERMISSION'].includes(waTplSubType)) {
+        ok = validateWaTplField('footer') && ok;
+    }
+    if (waTplSubType === 'DEFAULT') {
+        ok = validateWaTplField('buttons') && ok;
+    }
+    return ok;
+}
+
+function wrapWaTplBodySelection(openTag, closeTag) {
+    const el = document.getElementById('watpl-body');
+    if (!el) return;
+    const s = el.selectionStart || 0;
+    const e = el.selectionEnd || 0;
+    const before = el.value.slice(0, s);
+    const mid = el.value.slice(s, e) || 'text';
+    const after = el.value.slice(e);
+    el.value = `${before}${openTag}${mid}${closeTag}${after}`;
+    el.focus();
+    updateWaTplCharCounts();
+    validateWaTplField('body');
+    updateWaTplLivePreview();
+}
+
+function insertWaTplVariable() {
+    const el = document.getElementById('watpl-body');
+    if (!el) return;
+    const existing = el.value.match(/\{\{\d+\}\}/g) || [];
+    const nextNum = existing.length === 0 ? 1 : (Math.max(...existing.map(m => parseInt(m.replace(/\D/g, ''), 10) || 0)) + 1);
+    const s = el.selectionStart ?? el.value.length;
+    const e = el.selectionEnd ?? el.value.length;
+    el.value = `${el.value.slice(0, s)}{{${nextNum}}}${el.value.slice(e)}`;
+    el.focus();
+    updateWaTplCharCounts();
+    renderWaTplVariableSamples();
+    validateWaTplField('body');
+    updateWaTplLivePreview();
+}
+
+function renderWaTplVariableSamples() {
+    const wrap = document.getElementById('watpl-vars-wrap');
+    const listEl = document.getElementById('watpl-vars-list');
+    if (!wrap || !listEl) return;
+    const bodyVal = document.getElementById('watpl-body')?.value || '';
+    const matches = bodyVal.match(/\{\{\d+\}\}/g) || [];
+    const nums = [...new Set(matches.map(m => parseInt(m.replace(/\D/g, ''), 10)))].sort((a, b) => a - b);
+    if (nums.length === 0) {
+        wrap.style.display = 'none';
+        return;
+    }
+    wrap.style.display = 'block';
+    listEl.innerHTML = nums.map(n => `
+        <div class="wa-tpl-var-row">
+            <span class="wa-tpl-var-badge">{{${n}}}</span>
+            <input type="text" class="bulk-input" style="padding: 6px 9px; font-size: 0.82rem;" placeholder="Sample value for {{${n}}}" value="${escapeHtmlSafe(waTplVarSamples[n] || '')}" oninput="waTplVarSamples[${n}] = this.value; updateWaTplLivePreview();">
+        </div>
+    `).join('');
+}
+
+function toggleWaTplAddBtnMenu(ev) {
+    if (ev) ev.stopPropagation();
+    const menu = document.getElementById('watpl-addbtn-menu');
+    if (!menu) return;
+    menu.style.display = menu.style.display === 'none' ? 'flex' : 'none';
+}
+
+function addWaTplButton(type) {
+    const menu = document.getElementById('watpl-addbtn-menu');
+    if (menu) menu.style.display = 'none';
+    if (waTplButtons.length >= 10) {
+        return setWaTplFieldError('watpl-err-buttons', null, 'Meta allows maximum 10 buttons per template.');
+    }
+    if (type === 'URL' && waTplButtons.filter(b => b.type === 'URL').length >= 2) {
+        return setWaTplFieldError('watpl-err-buttons', null, 'Meta allows maximum 2 Visit Website buttons.');
+    }
+    if (type === 'PHONE_NUMBER' && waTplButtons.some(b => b.type === 'PHONE_NUMBER')) {
+        return setWaTplFieldError('watpl-err-buttons', null, 'Meta allows only 1 Call Phone Number button.');
+    }
+    if (type === 'COPY_CODE' && waTplButtons.some(b => b.type === 'COPY_CODE')) {
+        return setWaTplFieldError('watpl-err-buttons', null, 'Meta allows only 1 Copy Offer Code button.');
+    }
+    const defaults = {
+        QUICK_REPLY: { type: 'QUICK_REPLY', text: 'Know More', url: '', phone_number: '', example: '' },
+        URL: { type: 'URL', text: 'Visit Website', url: 'https://happymovesrehab.com', phone_number: '', example: '' },
+        PHONE_NUMBER: { type: 'PHONE_NUMBER', text: 'Call Us', url: '', phone_number: '+919037910811', example: '' },
+        COPY_CODE: { type: 'COPY_CODE', text: 'Copy code', url: '', phone_number: '', example: 'NEWYEAR2027' }
+    };
+    waTplButtons.push(defaults[type] || defaults.QUICK_REPLY);
+    renderWaTplButtons();
+    validateWaTplField('buttons');
+    updateWaTplLivePreview();
+}
+
+function updateWaTplButtonField(idx, field, val) {
+    if (!waTplButtons[idx]) return;
+    waTplButtons[idx][field] = val;
+    validateWaTplField('buttons');
+    updateWaTplLivePreview();
+}
+
+function removeWaTplButton(idx) {
+    waTplButtons.splice(idx, 1);
+    renderWaTplButtons();
+    validateWaTplField('buttons');
+    updateWaTplLivePreview();
+}
+
+function renderWaTplButtons() {
+    const listEl = document.getElementById('watpl-buttons-list');
+    if (!listEl) return;
+    if (waTplButtons.length === 0) {
+        listEl.innerHTML = '';
+        return;
+    }
+    const labelMap = {
+        QUICK_REPLY: 'Quick Reply',
+        URL: 'Visit Website',
+        PHONE_NUMBER: 'Call Phone Number',
+        COPY_CODE: 'Copy Offer Code'
+    };
+    listEl.innerHTML = waTplButtons.map((b, i) => {
+        if (b.type === 'URL') {
+            return `
+                <div class="wa-tpl-btn-row">
+                    <div class="wa-tpl-btn-row-head"><span>↗ ${labelMap[b.type]}</span><button type="button" class="bulk-clear-link" onclick="removeWaTplButton(${i})">Remove</button></div>
+                    <div class="wa-tpl-btn-fields">
+                        <input type="text" class="bulk-input" maxlength="25" placeholder="Button label (max 25)" value="${escapeHtmlSafe(b.text)}" oninput="updateWaTplButtonField(${i}, 'text', this.value)">
+                        <input type="url" class="bulk-input" placeholder="https://example.com" value="${escapeHtmlSafe(b.url)}" oninput="updateWaTplButtonField(${i}, 'url', this.value)">
+                    </div>
+                </div>`;
+        }
+        if (b.type === 'PHONE_NUMBER') {
+            return `
+                <div class="wa-tpl-btn-row">
+                    <div class="wa-tpl-btn-row-head"><span>📞 ${labelMap[b.type]}</span><button type="button" class="bulk-clear-link" onclick="removeWaTplButton(${i})">Remove</button></div>
+                    <div class="wa-tpl-btn-fields">
+                        <input type="text" class="bulk-input" maxlength="25" placeholder="Button label (max 25)" value="${escapeHtmlSafe(b.text)}" oninput="updateWaTplButtonField(${i}, 'text', this.value)">
+                        <input type="text" class="bulk-input" placeholder="+919037910811" value="${escapeHtmlSafe(b.phone_number)}" oninput="updateWaTplButtonField(${i}, 'phone_number', this.value)">
+                    </div>
+                </div>`;
+        }
+        if (b.type === 'COPY_CODE') {
+            return `
+                <div class="wa-tpl-btn-row">
+                    <div class="wa-tpl-btn-row-head"><span>⧉ ${labelMap[b.type]}</span><button type="button" class="bulk-clear-link" onclick="removeWaTplButton(${i})">Remove</button></div>
+                    <div class="wa-tpl-btn-fields is-single">
+                        <input type="text" class="bulk-input" maxlength="20" placeholder="Sample code (e.g. NEWYEAR2027)" value="${escapeHtmlSafe(b.example)}" oninput="updateWaTplButtonField(${i}, 'example', this.value)">
+                    </div>
+                </div>`;
+        }
+        return `
+            <div class="wa-tpl-btn-row">
+                <div class="wa-tpl-btn-row-head"><span>↩ ${labelMap[b.type]}</span><button type="button" class="bulk-clear-link" onclick="removeWaTplButton(${i})">Remove</button></div>
+                <div class="wa-tpl-btn-fields is-single">
+                    <input type="text" class="bulk-input" maxlength="25" placeholder="Quick reply text (max 25)" value="${escapeHtmlSafe(b.text)}" oninput="updateWaTplButtonField(${i}, 'text', this.value)">
+                </div>
+            </div>`;
+    }).join('');
+}
+
+function updateWaTplLivePreview() {
+    const subObj = getCurrentWaTplSubTypeObj();
+    const headerType = String(document.getElementById('watpl-header-type')?.value || 'NONE').toUpperCase();
+    const headerText = (document.getElementById('watpl-header-text')?.value || '').trim();
+    const rawBody = document.getElementById('watpl-body')?.value || '';
+    const footerText = (document.getElementById('watpl-footer')?.value || '').trim();
+    const headerFile = document.getElementById('watpl-header-image')?.files?.[0] || null;
+    const flowBtnText = (document.getElementById('watpl-flow-btn-text')?.value || 'Open form').trim();
+
+    const imgWrap = document.getElementById('watpl-prev-img-wrap');
+    const imgEl = document.getElementById('watpl-prev-img');
+    const mediaBadge = document.getElementById('watpl-prev-media-badge');
+    const hTextEl = document.getElementById('watpl-prev-header-text');
+    const bodyEl = document.getElementById('watpl-prev-body');
+    const footerEl = document.getElementById('watpl-prev-footer');
+    const timeEl = document.getElementById('watpl-prev-time');
+    const btnsWrap = document.getElementById('watpl-prev-buttons-wrap');
+    const carouselStrip = document.getElementById('watpl-prev-carousel-strip');
+
+    const isStep1Sample = waTplStep === 1 && !rawBody.trim() && !waTplEditingId;
+
+    // Header Image / Video / Document / Sample Banner
+    if (imgWrap && imgEl && mediaBadge) {
+        if (waTplCategory !== 'AUTHENTICATION' && headerType === 'IMAGE' && waTplPreviewObjectUrl && !isStep1Sample) {
+            imgEl.src = waTplPreviewObjectUrl;
+            imgEl.style.display = 'block';
+            mediaBadge.style.display = 'none';
+            imgWrap.style.display = 'block';
+        } else if (waTplCategory !== 'AUTHENTICATION' && !isStep1Sample && ['VIDEO', 'DOCUMENT'].includes(headerType)) {
+            imgEl.style.display = 'none';
+            mediaBadge.innerText = headerType === 'VIDEO'
+                ? `🎬 ${headerFile ? headerFile.name : 'Video Header (MP4)'}`
+                : `📄 ${headerFile ? headerFile.name : 'Document Header (PDF)'}`;
+            mediaBadge.style.display = 'block';
+            imgWrap.style.display = 'block';
+        } else if (isStep1Sample && subObj.sampleImage) {
+            imgEl.src = subObj.sampleImage;
+            imgEl.alt = `${subObj.name || 'Template'} sample preview`;
+            imgEl.style.display = 'block';
+            mediaBadge.style.display = 'none';
+            mediaBadge.style.padding = '';
+            imgWrap.style.display = 'block';
+        } else if (isStep1Sample && subObj.sampleBanner) {
+            imgEl.style.display = 'none';
+            mediaBadge.innerHTML = `<div class="wa-meta-prev-placeholder"><span>${escapeHtmlSafe(subObj.sampleBanner)}</span></div>`;
+            mediaBadge.style.padding = '0';
+            mediaBadge.style.display = 'block';
+            imgWrap.style.display = 'block';
+        } else {
+            mediaBadge.style.padding = '';
+            imgWrap.style.display = 'none';
+        }
+    }
+
+    // Header Title Text
+    if (hTextEl) {
+        if (!isStep1Sample && waTplCategory !== 'AUTHENTICATION' && headerType === 'TEXT' && headerText) {
+            hTextEl.innerText = headerText;
+            hTextEl.style.display = 'block';
+        } else {
+            hTextEl.style.display = 'none';
+        }
+    }
+
+    // Body Text (uses exact Meta sample preview on Step 1!)
+    if (bodyEl) {
+        if (waTplCategory === 'AUTHENTICATION') {
+            bodyEl.innerHTML = formatWhatsAppPreviewHtml('*123456* is your verification code. For your security, do not share this code.');
+            bodyEl.style.opacity = '1';
+        } else if (rawBody.trim()) {
+            const withSamples = rawBody.replace(/\{\{(\d+)\}\}/g, (_, n) => waTplVarSamples[n] || `{{${n}}}`);
+            bodyEl.innerHTML = formatWhatsAppPreviewHtml(withSamples);
+            bodyEl.style.opacity = '1';
+        } else if (isStep1Sample && subObj.sampleBody) {
+            bodyEl.innerHTML = formatWhatsAppPreviewHtml(subObj.sampleBody);
+            bodyEl.style.opacity = '1';
+        } else {
+            bodyEl.innerText = 'Hey there! Enter your message text to preview it here.';
+            bodyEl.style.opacity = '0.6';
+        }
+    }
+
+    // Footer + Time
+    if (footerEl) {
+        if (waTplCategory === 'AUTHENTICATION') {
+            footerEl.innerText = 'This code expires in 10 minutes.';
+            footerEl.style.display = 'inline';
+        } else if (footerText && !isStep1Sample) {
+            footerEl.innerText = footerText;
+            footerEl.style.display = 'inline';
+        } else {
+            footerEl.style.display = 'none';
+        }
+    }
+    if (timeEl) {
+        timeEl.innerText = isStep1Sample ? '11:59' : formatWhatsAppTime(Date.now());
+    }
+
+    // Integrated Meta-Style Action Buttons inside the same white card
+    if (btnsWrap) {
+        let previewBtns = [];
+        if (waTplCategory === 'AUTHENTICATION') {
+            previewBtns = [{ icon: '⧉', text: 'Copy code' }];
+        } else if (waTplSubType === 'CATALOGUE') {
+            previewBtns = [{ icon: '🛍', text: 'View catalog' }];
+        } else if (waTplSubType === 'FLOWS') {
+            previewBtns = [{ icon: '📋', text: flowBtnText || 'Open form' }];
+        } else if (waTplSubType === 'ORDER_DETAILS') {
+            previewBtns = [{ icon: '💳', text: 'Review and pay' }];
+        } else if (waTplSubType === 'CALL_PERMISSION') {
+            previewBtns = [{ icon: '📞', text: 'Allow calls' }, { icon: '✕', text: 'Decline' }];
+        } else if (waTplSubType === 'CAROUSEL') {
+            previewBtns = [];
+        } else if (waTplButtons.length > 0) {
+            previewBtns = waTplButtons.map(b => ({
+                icon: b.type === 'URL' ? '↗' : (b.type === 'PHONE_NUMBER' ? '📞' : (b.type === 'COPY_CODE' ? '⧉' : '↩')),
+                text: b.type === 'COPY_CODE' ? 'Copy code' : (b.text || 'Button')
+            }));
+        } else if (isStep1Sample && Array.isArray(subObj.sampleButtons)) {
+            previewBtns = subObj.sampleButtons;
+        }
+
+        if (previewBtns.length > 0) {
+            btnsWrap.innerHTML = previewBtns.map(b => `
+                <div class="wa-meta-prev-action-btn">
+                    <span>${b.icon}</span>
+                    <span>${escapeHtmlSafe(b.text)}</span>
+                </div>
+            `).join('');
+            btnsWrap.style.display = 'flex';
+        } else {
+            btnsWrap.style.display = 'none';
+        }
+    }
+
+    // Horizontally Scrollable Carousel Strip Preview
+    if (carouselStrip) {
+        if (waTplCategory !== 'AUTHENTICATION' && waTplSubType === 'CAROUSEL') {
+            const cardsToRender = (waTplStep === 2 && waTplCarouselCards.length > 0 && waTplCarouselCards.some(c => c.body || c.previewUrl))
+                ? waTplCarouselCards
+                : [
+                    { body: 'Package 1 · Modern Rehab Clinic Suite', buttonText: 'View Offer', previewUrl: '/images/tpl-preview-carousel-1.jpg' },
+                    { body: 'Package 2 · VR Therapy Bundle', buttonText: 'Contact Sales', previewUrl: '/images/tpl-preview-carousel-2.jpg' }
+                ];
+            carouselStrip.innerHTML = cardsToRender.map((c, idx) => `
+                <div class="wa-meta-carousel-item">
+                    ${c.previewUrl
+                        ? `<img src="${c.previewUrl}" alt="Card ${idx + 1}">`
+                        : `<div class="wa-meta-prev-placeholder" style="height:82px;">Card ${idx + 1}</div>`}
+                    <div class="wa-meta-carousel-body">${escapeHtmlSafe(c.body || `Card #${idx + 1} description`)}</div>
+                    ${c.buttonText ? `<div class="wa-meta-prev-action-btn" style="padding:6px; font-size:0.75rem;">${c.buttonUrl ? '↗' : '↩'} ${escapeHtmlSafe(c.buttonText)}</div>` : ''}
+                </div>
+            `).join('');
+            carouselStrip.style.display = 'flex';
+        } else {
+            carouselStrip.style.display = 'none';
+        }
+    }
+}
+
+function sanitizeWaTplNameInput(el) {
+    if (!el) return;
+    el.value = String(el.value || '').toLowerCase().replace(/[^a-z0-9_]+/g, '_');
+}
+
+function onWaTplHeaderTypeChange(val) {
+    const t = String(val || 'NONE').toUpperCase();
+    const textWrap = document.getElementById('watpl-header-text-wrap');
+    const imgWrap = document.getElementById('watpl-header-image-wrap');
+    const fileEl = document.getElementById('watpl-header-image');
+    const hintEl = document.getElementById('watpl-media-hint');
+    const lblEl = document.getElementById('watpl-media-label');
+
+    if (textWrap) textWrap.style.display = t === 'TEXT' ? 'block' : 'none';
+    if (imgWrap) imgWrap.style.display = ['IMAGE', 'VIDEO', 'DOCUMENT'].includes(t) ? 'block' : 'none';
+
+    waTplMediaError = '';
+    setWaTplFieldError('watpl-err-media', fileEl, '');
+    if (fileEl) {
+        fileEl.value = '';
+        fileEl.accept = t === 'VIDEO' ? 'video/mp4' : (t === 'DOCUMENT' ? 'application/pdf' : 'image/jpeg,image/png');
+    }
+    if (lblEl) {
+        lblEl.innerHTML = t === 'VIDEO'
+            ? 'Sample Header Video <span class="bulk-opt">(MP4 · max 16 MB)</span>'
+            : (t === 'DOCUMENT' ? 'Sample Header Document <span class="bulk-opt">(PDF · max 100 MB)</span>' : 'Sample Header Image <span class="bulk-opt">(JPG/PNG · max 5 MB)</span>');
+    }
+    if (hintEl) {
+        hintEl.innerText = t === 'VIDEO'
+            ? 'MP4 video, maximum 16 MB.'
+            : (t === 'DOCUMENT' ? 'PDF document, maximum 100 MB.' : 'JPG or PNG image, maximum 5 MB.');
+    }
+    clearWaTplPreviewMedia();
+    updateWaTplLivePreview();
+}
+
+function updateWaTplCharCounts() {
+    const bodyEl = document.getElementById('watpl-body');
+    const countEl = document.getElementById('watpl-body-count');
+    if (bodyEl && countEl) {
+        const len = (bodyEl.value || '').length;
+        countEl.innerText = `${len} / 1024`;
+        countEl.style.color = len > 1024 ? '#dc2626' : 'var(--text-secondary)';
+    }
+}
+
+document.addEventListener('click', (e) => {
+    if (!e.target.closest?.('.wa-tpl-addbtn-wrap')) {
+        const menu = document.getElementById('watpl-addbtn-menu');
+        if (menu) menu.style.display = 'none';
+    }
+});
+
+async function submitNewMetaTemplate() {
+    const statusEl = document.getElementById('watpl-submit-status');
+    const btn = document.getElementById('watpl-submit-btn');
+
+    const showStatus = (msg, isErr = false) => {
+        if (!statusEl) return;
+        statusEl.innerText = msg;
+        statusEl.style.display = 'block';
+        statusEl.style.background = isErr ? 'rgba(239, 68, 68, 0.12)' : 'rgba(16, 185, 129, 0.12)';
+        statusEl.style.color = isErr ? '#dc2626' : '#047857';
+        statusEl.style.borderColor = isErr ? 'rgba(239, 68, 68, 0.35)' : 'rgba(16, 185, 129, 0.3)';
+    };
+
+    if (!validateWaTplAll(!waTplEditingId)) {
+        return showStatus('Please fix the highlighted red error(s) above before submitting to Meta.', true);
+    }
+
+    const name = (document.getElementById('watpl-name')?.value || '').trim();
+    const language = document.getElementById('watpl-language')?.value || 'en';
+    const headerType = document.getElementById('watpl-header-type')?.value || 'NONE';
+    const headerText = (document.getElementById('watpl-header-text')?.value || '').trim();
+    const headerMediaFile = document.getElementById('watpl-header-image')?.files?.[0] || null;
+    const bodyText = (document.getElementById('watpl-body')?.value || '').trim();
+    const footerText = (document.getElementById('watpl-footer')?.value || '').trim();
+
+    const varMatches = bodyText.match(/\{\{\d+\}\}/g) || [];
+    const maxVar = varMatches.length ? Math.max(...varMatches.map(m => parseInt(m.replace(/\D/g, ''), 10) || 1)) : 0;
+    const samplesArr = Array.from({ length: maxVar }, (_, i) => String(waTplVarSamples[i + 1] || `Sample ${i + 1}`).trim());
+
+    if (btn) { btn.disabled = true; btn.innerText = waTplEditingId ? 'Saving to Meta…' : 'Submitting to Meta…'; }
+    showStatus(waTplEditingId ? 'Updating template on Meta WhatsApp Manager…' : 'Sending template directly to Meta WhatsApp Manager…');
+
+    try {
+        const fd = new FormData();
+        fd.append('name', name);
+        fd.append('category', waTplCategory);
+        fd.append('subType', waTplSubType);
+        fd.append('language', language);
+        fd.append('headerType', headerType);
+        if (headerText) fd.append('headerText', headerText);
+        if (headerMediaFile) fd.append('headerMedia', headerMediaFile);
+        fd.append('bodyText', bodyText);
+        if (samplesArr.length) fd.append('bodySamples', JSON.stringify(samplesArr));
+        if (footerText) fd.append('footerText', footerText);
+        if (waTplSubType === 'DEFAULT' && waTplButtons.length) {
+            fd.append('buttons', JSON.stringify(waTplButtons));
+        }
+        if (waTplSubType === 'FLOWS') {
+            fd.append('flowId', (document.getElementById('watpl-flow-id')?.value || '').trim());
+            fd.append('flowButtonText', (document.getElementById('watpl-flow-btn-text')?.value || 'Open form').trim());
+        }
+        if (waTplSubType === 'CAROUSEL') {
+            const cardPayload = waTplCarouselCards.map(c => ({
+                body: c.body,
+                buttonText: c.buttonText,
+                buttonUrl: c.buttonUrl
+            }));
+            fd.append('carouselCards', JSON.stringify(cardPayload));
+            waTplCarouselCards.forEach((c, idx) => {
+                if (c.file) fd.append(`carouselCardImage_${idx}`, c.file);
+            });
+        }
+
+        const endpoint = waTplEditingId
+            ? `/api/admin/whatsapp/templates/${encodeURIComponent(waTplEditingId)}`
+            : '/api/admin/whatsapp/templates';
+        const res = await fetch(endpoint, { method: waTplEditingId ? 'PUT' : 'POST', body: fd });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.success) throw new Error(data.error || 'Meta rejected template.');
+
+        showStatus(
+            waTplEditingId
+                ? `✅ Updated "${waTplEditingName}" on Meta! Status: ${data.template.status}. Meta will re-review your edit (usually 1–10 mins).`
+                : `✅ Submitted "${data.template.name}" directly to Meta! Status: ${data.template.status}. Usually approved in 1–10 minutes.`
+        );
+        await loadBulkTemplates(true);
+    } catch (err) {
+        showStatus(`❌ ${err.message}`, true);
+    } finally {
+        if (btn) { btn.disabled = false; btn.innerText = waTplEditingId ? 'Save Changes to Meta' : 'Submit for Review'; }
+    }
+}
+
+async function deleteMetaTemplate(name) {
+    if (!name) return;
+    if (!confirm(`Delete template "${name}" from Meta WhatsApp Manager?`)) return;
+    try {
+        const res = await fetch(`/api/admin/whatsapp/templates/${encodeURIComponent(name)}`, { method: 'DELETE' });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.success) throw new Error(data.error || 'Delete failed.');
+        await loadBulkTemplates(true);
+    } catch (err) {
+        alert('Could not delete template: ' + err.message);
+    }
 }
 
 function hideBulkPanel() {
@@ -2176,7 +3602,11 @@ function renderBulkJobProgress(job) {
     if (failTabCount) failTabCount.innerText = String(job.failCount || 0);
 
     if (titleEl) {
-        if (job.status === 'running') {
+        if (job.status === 'scheduled') {
+            const schedStr = job.scheduledAt ? new Date(job.scheduledAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : '';
+            titleEl.innerText = `⏰ Scheduled for ${schedStr} (${job.total} numbers)`;
+            titleEl.style.color = '#0284c7';
+        } else if (job.status === 'running') {
             titleEl.innerText = `🚀 Sending "${job.templateName}" (${job.processed} / ${job.total})...`;
             titleEl.style.color = 'var(--text-primary)';
         } else if (job.status === 'completed') {
@@ -2201,15 +3631,17 @@ function renderBulkJobProgress(job) {
         metaEl.innerText = extras.join(' • ');
     }
 
-    const isRunning = job.status === 'running';
+    const isActive = job.status === 'running' || job.status === 'scheduled';
     if (sendBtn) {
-        sendBtn.disabled = isRunning;
-        sendBtn.innerText = isRunning
-            ? `Sending (${job.processed}/${job.total})...`
-            : `🚀 Send Broadcast (${lastBulkParsedStats.valid.length || job.total} numbers)`;
+        sendBtn.disabled = isActive;
+        sendBtn.innerText = job.status === 'scheduled'
+            ? `⏰ Scheduled (${job.total} numbers)`
+            : (job.status === 'running'
+                ? `Sending (${job.processed}/${job.total})...`
+                : `🚀 Send Broadcast (${lastBulkParsedStats.valid.length || job.total} numbers)`);
     }
     if (cancelBtn) {
-        cancelBtn.style.display = isRunning ? 'inline-block' : 'none';
+        cancelBtn.style.display = isActive ? 'inline-block' : 'none';
     }
 
     // Auto-switch to Failed tab if completed with failures and 0 successes so error reason is immediately visible
@@ -2246,8 +3678,9 @@ async function pollBulkBroadcastJob(jobId) {
 
         renderBulkJobProgress(data.job);
 
-        if (data.job.status === 'running') {
-            bulkPollTimer = setTimeout(() => pollBulkBroadcastJob(jobId), 1000);
+        if (data.job.status === 'running' || data.job.status === 'scheduled') {
+            const pollInterval = data.job.status === 'scheduled' ? 3000 : 1000;
+            bulkPollTimer = setTimeout(() => pollBulkBroadcastJob(jobId), pollInterval);
         } else {
             activeBulkJobId = null;
             try { sessionStorage.removeItem('activeBulkJobId'); } catch (_) {}
@@ -2327,6 +3760,55 @@ function downloadBulkCsvReport() {
     setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+async function recoverAlreadySentBroadcast() {
+    const numbersRaw = (document.getElementById('bulk-numbers')?.value || '').trim();
+    const templateName = (document.getElementById('bulk-template')?.value || '').trim() || 'newyear';
+    const variables = (document.getElementById('bulk-variables')?.value || '').trim();
+    const messageText = (document.getElementById('bulk-message-text')?.value || '').trim();
+    const defaultCountryCode = getSelectedBulkCountryCode();
+
+    if (!numbersRaw) {
+        return alert('Paste the already-sent phone numbers into the box first.');
+    }
+
+    const parsed = extractAndCleanBulkNumbersClient(numbersRaw, defaultCountryCode);
+    if (parsed.valid.length === 0) {
+        return alert('No valid phone numbers found.');
+    }
+
+    if (!confirm(`Log ${parsed.valid.length} number(s) into Broadcasts tab without sending any WhatsApp message?`)) {
+        return;
+    }
+
+    const btn = document.getElementById('bulk-recover-btn');
+    const origText = btn ? btn.innerText : '📥 Log as Sent (No Send)';
+    if (btn) { btn.disabled = true; btn.innerText = 'Saving...'; }
+
+    try {
+        const res = await fetch('/api/admin/bulk-send/recover', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                numbersRaw: parsed.valid,
+                templateName,
+                variables,
+                messageText,
+                defaultCountryCode
+            })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.success) {
+            throw new Error(data.error || 'Failed to log numbers.');
+        }
+        showBulkImportFeedback(`✅ Logged ${data.loggedCount} number(s) into the Broadcasts tab (no WhatsApp message sent).`);
+        fetchLeads(true);
+    } catch (err) {
+        showBulkImportFeedback(`❌ Recover failed: ${err.message}`, true);
+    } finally {
+        if (btn) { btn.disabled = false; btn.innerText = origText; }
+    }
+}
+
 async function sendBulkBroadcast() {
     const templateName = document.getElementById('bulk-template').value.trim();
     const language = document.getElementById('bulk-language').value.trim() || 'en';
@@ -2336,9 +3818,19 @@ async function sendBulkBroadcast() {
     const messageText = document.getElementById('bulk-message-text')?.value.trim();
     const numbersRaw = document.getElementById('bulk-numbers').value;
     const defaultCountryCode = getSelectedBulkCountryCode();
+    const scheduleVal = (document.getElementById('bulk-schedule-datetime')?.value || '').trim();
 
     if (!templateName) return alert('Please enter the template name.');
     if (!numbersRaw.trim()) return alert('Please enter or import at least one phone number.');
+
+    let scheduledAtIso = '';
+    if (scheduleVal) {
+        const d = new Date(scheduleVal);
+        if (isNaN(d.getTime()) || d.getTime() <= Date.now() + 5000) {
+            return alert('Please choose a future date & time for scheduling, or clear the schedule field to send immediately.');
+        }
+        scheduledAtIso = d.toISOString();
+    }
 
     const parsed = extractAndCleanBulkNumbersClient(numbersRaw, defaultCountryCode);
     if (parsed.valid.length === 0) {
@@ -2365,6 +3857,7 @@ async function sendBulkBroadcast() {
         if (imageFile) formData.append('imageFile', imageFile);
         if (variables) formData.append('variables', variables);
         if (messageText) formData.append('messageText', messageText);
+        if (scheduledAtIso) formData.append('scheduledAt', scheduledAtIso);
 
         const res = await fetch('/api/admin/bulk-send/start', {
             method: 'POST',
@@ -8995,6 +10488,42 @@ window.retryFailedBulkNumbers = retryFailedBulkNumbers;
 window.copyBulkResultNumbers = copyBulkResultNumbers;
 window.downloadBulkCsvReport = downloadBulkCsvReport;
 window.sendBulkBroadcast = sendBulkBroadcast;
+window.recoverAlreadySentBroadcast = recoverAlreadySentBroadcast;
+window.handleBulkHeaderImageChange = handleBulkHeaderImageChange;
+window.handleBulkHeaderUrlInput = handleBulkHeaderUrlInput;
+window.clearBulkHeaderImage = clearBulkHeaderImage;
+window.setBulkSendMode = setBulkSendMode;
+window.applyBulkSchedulePreset = applyBulkSchedulePreset;
+window.updateBulkScheduleLabel = updateBulkScheduleLabel;
+window.updateBulkLivePreview = updateBulkLivePreview;
+window.loadBulkTemplates = loadBulkTemplates;
+window.onBulkTemplateSelect = onBulkTemplateSelect;
+window.openWaTemplateModal = openWaTemplateModal;
+window.closeWaTemplateModal = closeWaTemplateModal;
+window.sanitizeWaTplNameInput = sanitizeWaTplNameInput;
+window.onWaTplHeaderTypeChange = onWaTplHeaderTypeChange;
+window.updateWaTplCharCounts = updateWaTplCharCounts;
+window.handleWaTplHeaderImageChange = handleWaTplHeaderImageChange;
+window.updateWaTplLivePreview = updateWaTplLivePreview;
+window.editMetaTemplate = editMetaTemplate;
+window.selectWaTplCategory = selectWaTplCategory;
+window.selectWaTplSubType = selectWaTplSubType;
+window.goWaTplStep = goWaTplStep;
+window.onWaTplFooterLeft = onWaTplFooterLeft;
+window.validateWaTplField = validateWaTplField;
+window.wrapWaTplBodySelection = wrapWaTplBodySelection;
+window.insertWaTplVariable = insertWaTplVariable;
+window.toggleWaTplAddBtnMenu = toggleWaTplAddBtnMenu;
+window.addWaTplButton = addWaTplButton;
+window.updateWaTplButtonField = updateWaTplButtonField;
+window.removeWaTplButton = removeWaTplButton;
+window.addWaTplCarouselCard = addWaTplCarouselCard;
+window.removeWaTplCarouselCard = removeWaTplCarouselCard;
+window.updateWaTplCarouselField = updateWaTplCarouselField;
+window.handleWaTplCarouselImage = handleWaTplCarouselImage;
+window.submitNewMetaTemplate = submitNewMetaTemplate;
+window.useMetaTemplateFromModal = useMetaTemplateFromModal;
+window.deleteMetaTemplate = deleteMetaTemplate;
 window.toggleDarkMode = toggleDarkMode;
 
 let appBrandName = 'WhatsApp CRM';
